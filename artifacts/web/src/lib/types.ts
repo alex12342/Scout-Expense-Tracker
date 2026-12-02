@@ -18,6 +18,8 @@ export interface Scout {
   bsaNumber: string | null;
   rank: string | null;
   age: number | null;
+  // Per-scout default dues rate (cents); null = use the cycle rate.
+  duesAmountOverrideCents: number | null;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -35,6 +37,8 @@ export interface Leader {
   firstName: string;
   lastName: string;
   position: string | null;
+  // Per-leader default dues rate (cents); null = use the cycle rate.
+  duesAmountOverrideCents: number | null;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -54,6 +58,14 @@ export interface BankAccount {
   createdAt: string;
   updatedAt: string;
   balanceCents?: number;
+}
+
+export interface HealthInfo {
+  status: string;
+  db: string;
+  version: string;
+  gitSha: string;
+  buildDate: string;
 }
 
 export type TxType =

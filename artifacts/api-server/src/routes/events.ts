@@ -121,7 +121,8 @@ const createEventSchema = z.object({
   eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD"),
   description: z.string().trim().max(2000).optional(),
   lineItems: z.array(lineItemSchema).min(1, "At least one line item is required"),
-  participants: z.array(participantSchema).min(1, "At least one participant"),
+  // Events may be created without participants; allocation math tolerates it.
+  participants: z.array(participantSchema),
 });
 
 router.post("/", requireAuth, async (req, res) => {
@@ -310,22 +311,25 @@ router.post("/", requireAuth, async (req, res) => {
       }
     }
 
-    await tx.insert(transactionsTable).values(
-      insertedParts.map((part) => {
-        const key = part.scoutId ?? part.leaderId ?? "";
-        return {
-          occurredAt: new Date(),
-          type: "event_allocation" as const,
-          amountCents: -(participantEstimated[key] ?? 0),
-          scoutId: part.scoutId,
-          leaderId: part.leaderId,
-          eventId: event.id,
-          eventParticipantId: part.id,
-          description: `Estimated share — ${name}`,
-          createdBy: req.userId,
-        };
-      }),
-    );
+    // Guard: drizzle rejects an insert with no values (event without participants).
+    if (insertedParts.length > 0) {
+      await tx.insert(transactionsTable).values(
+        insertedParts.map((part) => {
+          const key = part.scoutId ?? part.leaderId ?? "";
+          return {
+            occurredAt: new Date(),
+            type: "event_allocation" as const,
+            amountCents: -(participantEstimated[key] ?? 0),
+            scoutId: part.scoutId,
+            leaderId: part.leaderId,
+            eventId: event.id,
+            eventParticipantId: part.id,
+            description: `Estimated share — ${name}`,
+            createdBy: req.userId,
+          };
+        }),
+      );
+    }
 
     return { event, participants: insertedParts, creditRows };
   });
@@ -375,10 +379,8 @@ async function loadEvent(id: string) {
     .where(eq(eventCostChangesTable.eventId, id))
     .orderBy(desc(eventCostChangesTable.createdAt));
 
-  const estimatedTotal = participants.reduce(
-    (s, p) => s + p.part.estimatedAllocatedCents,
-    0,
-  );
+  // Event cost is the sum of line items only (matches the GET / list totals).
+  const estimatedTotal = lineItems.reduce((s, li) => s + li.amountCents, 0);
 
   return {
     ...event,
@@ -484,6 +486,10 @@ router.patch("/:id/update-costs", requireAuth, async (req, res) => {
   const event = await loadEvent(String(req.params.id));
   if (!event) {
     res.status(404).json({ error: "Event not found" });
+    return;
+  }
+  if (event.status === "finalized") {
+    res.status(409).json({ error: "Event is finalized — costs are locked" });
     return;
   }
 
@@ -796,7 +802,8 @@ const finalizeParticipantSchema = z.object({
 const finalizeSchema = z.object({
   // Reconciled ACTUAL total. Optional — defaults to the current estimate.
   actualTotalCents: z.number().int().min(0).optional(),
-  participants: z.array(finalizeParticipantSchema).min(1),
+  // May be empty so a zero-participant event can still be finalized.
+  participants: z.array(finalizeParticipantSchema),
 });
 
 // `registered` is the pre-finalization default and is treated as `attended`.

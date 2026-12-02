@@ -3,6 +3,7 @@ import type {
   Scout,
   Leader,
   BankAccount,
+  HealthInfo,
   Tx,
   TroopEvent,
   EventParticipant,
@@ -125,6 +126,9 @@ async function httpError(res: Response, fallback: string): Promise<ApiError> {
 }
 
 export const api = {
+  // health / version info (public — see specs/17-Versioning.md)
+  getHealth: () => request<HealthInfo>("GET", "/health"),
+
   // auth
   login: (username: string, password: string) =>
     request<{ token: string; user: User }>("POST", "/auth/login", {
@@ -157,6 +161,7 @@ export const api = {
     bsaNumber?: string;
     rank?: string;
     age?: number | null;
+    duesAmountOverrideCents?: number | null;
     isActive?: boolean;
   }) => request<Scout>("POST", "/scouts", body),
   getScout: (id: string) => request<Scout>("GET", `/scouts/${id}`),
@@ -166,6 +171,7 @@ export const api = {
     bsaNumber: string;
     rank: string;
     age: number | null;
+    duesAmountOverrideCents: number | null;
     isActive: boolean;
   }>) => request<Scout>("PATCH", `/scouts/${id}`, body),
   deleteScout: (id: string) => request("DELETE", `/scouts/${id}`),
@@ -178,6 +184,7 @@ export const api = {
     firstName: string;
     lastName: string;
     position?: string;
+    duesAmountOverrideCents?: number | null;
     isActive?: boolean;
   }) => request<Leader>("POST", "/leaders", body),
   getLeader: (id: string) => request<Leader>("GET", `/leaders/${id}`),
@@ -185,6 +192,7 @@ export const api = {
     firstName: string;
     lastName: string;
     position: string;
+    duesAmountOverrideCents: number | null;
     isActive: boolean;
   }>) => request<Leader>("PATCH", `/leaders/${id}`, body),
   deleteLeader: (id: string) => request("DELETE", `/leaders/${id}`),
@@ -286,6 +294,28 @@ export const api = {
 
   convertScoutToLeader: (scoutId: string, body: { position?: string }) =>
     request<any>(`POST`, `/scouts/${scoutId}/convert-to-leader`, body),
+
+  // setup (first-run — public, 409 once any user exists)
+  getSetupStatus: () => request<{ setupRequired: boolean }>("GET", "/setup/status"),
+  setupAdmin: (body: { username: string; password: string; displayName?: string }) =>
+    request<{ token: string; user: User }>("POST", "/setup/admin", body),
+  setupRestore: async (file: File) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetch(`/api/setup/restore`, {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) {
+      throw await httpError(res, `Restore failed (${res.status})`);
+    }
+    const text = await res.text().catch(() => "");
+    try {
+      return text ? (JSON.parse(text) as unknown) : null;
+    } catch {
+      return null;
+    }
+  },
 
   // events
   listEvents: () => request<TroopEvent[]>("GET", "/events"),

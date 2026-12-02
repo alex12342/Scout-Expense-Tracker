@@ -5,7 +5,7 @@ status: active
 
 # 05 — Bank Accounts
 
-Bank accounts hold the troop's money. Opening balances are recorded as
+Bank accounts hold the troop's money. At least one bank account will be required before allowing any other transactions, events, dues, etc. to be recorded. Opening balances are recorded as
 `opening_balance` transactions so every account balance is a pure `SUM()`.
 
 Code: `artifacts/api-server/src/routes/bank-accounts.ts`,

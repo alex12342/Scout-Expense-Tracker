@@ -1,5 +1,5 @@
 ---
-description: JWT authentication, password policy, user management, and first-run admin seeding.
+description: JWT authentication, password policy, user management, and first-run admin creation.
 status: active
 ---
 
@@ -12,7 +12,8 @@ via `Authorization: Bearer <token>` (or a `token` cookie). Roles: `admin` and
 Code: `artifacts/api-server/src/routes/auth.ts`,
 `artifacts/api-server/src/middlewares/auth.ts`,
 `artifacts/api-server/src/lib/jwt.ts`, `artifacts/api-server/src/lib/password.ts`,
-`artifacts/api-server/src/seed-admin.ts`.
+`artifacts/api-server/src/routes/setup.ts` (first-run admin creation, see
+`18-welcome-wizard.md`).
 
 ## Schema
 
@@ -54,23 +55,26 @@ timestamp), `createdAt`, `updatedAt`.
   `/app/data/.jwt-secret`).
 - Expiry: 7 days.
 
-## First-run admin seed
+## First-run admin creation
 
-`seed-admin.ts` (run by db-init on every boot, idempotent):
+There is **no boot-time seed**. The first admin is created exactly once,
+either:
 
-- Seeds **only** when the `users` table is empty.
-- Uses `DEFAULT_ADMIN_USERNAME` (default `admin`) and
-  `DEFAULT_ADMIN_PASSWORD` (default `ChangeMe123!`).
-- **Refuses** to seed a password that fails the strength policy.
-- Never overwrites existing users.
+- by the welcome wizard's setup step, `POST /api/setup/admin` (public only
+  while the `users` table is empty; 409 afterwards — see
+  `18-welcome-wizard.md`), or
+- inside a restored backup that already contains users
+  (`13-backup-restore.md`).
+
+The username rule and password policy above apply identically (400 on
+violation). The returned token authenticates immediately (7-day JWT, same as
+login).
 
 ## Configuration
 
 | Property | Default | Notes |
 |---|---|---|
 | `JWT_SECRET` | generated once → `/app/data/.jwt-secret` | required for auth endpoints |
-| `DEFAULT_ADMIN_USERNAME` | `admin` | first-run seed only |
-| `DEFAULT_ADMIN_PASSWORD` | `ChangeMe123!` | first-run seed only; must pass strength check |
 | bcrypt cost | `10` | `BCRYPT_ROUNDS` in `lib/password.ts` |
 | token lifetime | `7d` | `lib/jwt.ts` |
 
@@ -84,8 +88,9 @@ timestamp), `createdAt`, `updatedAt`.
   duplicate username → 409; self-delete → 409; self-demote/self-disable → 409.
 - Token expiry / garbage token → request treated as unauthenticated (401 on
   protected routes).
-- Seed: empty users table → admin created; non-empty → no-op; weak
-  `DEFAULT_ADMIN_PASSWORD` → seed skipped with warning.
+- Setup: empty users table → `POST /api/setup/admin` creates the admin and
+  returns a working token; once any user exists → 409; weak password → 400
+  (see `18-welcome-wizard.md`).
 
 ## Acceptance Criteria
 
@@ -95,7 +100,9 @@ timestamp), `createdAt`, `updatedAt`.
 - [ ] Password policy (8–128 chars, letter + number) enforced on create,
       change, and admin-set passwords.
 - [ ] Admin cannot delete, demote, or disable their own admin account.
-- [ ] First-run seed creates exactly one admin and is idempotent.
+- [ ] The first admin is created exactly once — `POST /api/setup/admin`
+      succeeds on an empty database and 409s afterwards (see
+      `18-welcome-wizard.md`).
 - [ ] `passwordHash` never appears in any API response.
 
 ## Open Questions

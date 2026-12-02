@@ -74,6 +74,7 @@ function assertValidForType(
 // GET / — ledger entries with optional filters.
 router.get("/", requireAuth, async (req, res) => {
   const scoutId = typeof req.query.scoutId === "string" ? req.query.scoutId : undefined;
+  const leaderId = typeof req.query.leaderId === "string" ? req.query.leaderId : undefined;
   const bankAccountId =
     typeof req.query.bankAccountId === "string" ? req.query.bankAccountId : undefined;
   const rawType = typeof req.query.type === "string" ? req.query.type : undefined;
@@ -88,6 +89,7 @@ router.get("/", requireAuth, async (req, res) => {
 
   const conditions = [];
   if (scoutId) conditions.push(eq(transactionsTable.scoutId, scoutId));
+  if (leaderId) conditions.push(eq(transactionsTable.leaderId, leaderId));
   if (bankAccountId)
     conditions.push(eq(transactionsTable.bankAccountId, bankAccountId));
   if (type) conditions.push(eq(transactionsTable.type, type));

@@ -166,7 +166,7 @@ export default function BankAccountDetailPage() {
                 <TableRow>
                   <TableHeader>Date</TableHeader>
                   <TableHeader>Type</TableHeader>
-                  <TableHeader>Scout</TableHeader>
+                  <TableHeader>Scout/Leader</TableHeader>
                   <TableHeader>Description</TableHeader>
                   <TableHeader className="text-right">Amount</TableHeader>
                   <TableHeader className="text-center">Actions</TableHeader>
@@ -188,7 +188,7 @@ export default function BankAccountDetailPage() {
                       </Badge>
                     </TableCell>
                     <TableCell className="text-muted">
-                      {tx.scoutName ?? "—"}
+                      {tx.scoutName ?? tx.leaderName ?? "—"}
                     </TableCell>
                     <TableCell className="text-muted">{tx.description ?? "—"}</TableCell>
                     <TableCell className="text-right font-mono tnum">

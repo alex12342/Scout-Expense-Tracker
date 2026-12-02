@@ -55,7 +55,7 @@ src/
 | `/dues` | `DuesPage` | cycles, entries, generate, add members, payments, bulk ops |
 | `/ledger` | `LedgerPage` | filterable ledger, edit/delete manual rows |
 | `/reports` | `ReportsPage` | 5 report tabs |
-| `/settings` | `SettingsPage` | users, change password, backup export/import |
+| `/settings` | `SettingsPage` | users, change password, **About (release identity)**, backup export/import |
 
 **Routing invariant (wouter + regexparam)**: `<Route path="/">` compiles to
 `/^\/?$/` — **exact match only**, it does not prefix-match subpaths. The
@@ -63,6 +63,12 @@ authenticated shell is therefore wrapped in a **pathless fallback**
 `<Route>` (matches everything) with `<Route path="/login">` declared before
 it. Do **not** write `<Route path="/">` expecting it to catch nested routes —
 that renders a blank page for every non-`/` URL with no console error.
+
+**First-run gate**: while unauthenticated, `App` queries
+`GET /api/setup/status`; when `setupRequired` is true (no users exist) it
+renders `<WelcomeWizard/>` on every route instead of the login flow
+(`18-welcome-wizard.md`). The wizard writes the session only on its final
+step, so the shell never takes over mid-wizard.
 
 ## Auth context
 
@@ -78,10 +84,22 @@ that renders a blank page for every non-`/` URL with no console error.
 - `api.ts` wraps `fetch` with JSON handling and a typed method per endpoint
   (login, me, changePassword, users CRUD, scouts/leaders CRUD + ledger +
   convert, accounts, ledger, events + finalize, dues full surface, import,
-  reports, backup export/import, dashboard).
+  reports, backup export/import, dashboard, health).
 - Errors: non-2xx throws with the API's `{error}` message when present.
 - Money: API speaks cents (`*_cents`); UI formats via `lib/money.ts`
   (USD, tabular numerals).
+
+## About card (Settings page)
+
+- The Settings page includes an **About** card — the **only UI surface**
+  for release identity (see `17-Versioning.md`).
+- It displays `version`, `gitSha`, and `buildDate` fetched from
+  `GET /api/health` via react-query (`staleTime: Infinity`). The values are
+  **never hardcoded** in web source.
+- When the values are `dev` (local dev build) they render as-is; a subtle
+  "development build" hint is acceptable.
+- Follows the design system: `Card` primitive, `font-mono` for the version
+  and SHA, no raw hex.
 
 ## Design system (Trailhead Ledger)
 
@@ -118,6 +136,8 @@ that renders a blank page for every non-`/` URL with no console error.
   redirects to `/login`.
 - Routing: direct load of `/scouts/uuid` renders ScoutDetailPage (not blank).
 - Money: a $1,234.56 balance renders as `$1,234.56` in mono font.
+- About card: the version / git SHA / build date shown on Settings match
+  `GET /api/health` exactly (no hardcoded string).
 
 ## Acceptance Criteria
 
@@ -128,6 +148,8 @@ that renders a blank page for every non-`/` URL with no console error.
       components).
 - [ ] Destructive actions are confirmed; money is always formatted via
       `lib/money.ts`.
+- [ ] The Settings About card shows the running server's version from
+      `/api/health` (never hardcoded).
 
 ## Open Questions
 

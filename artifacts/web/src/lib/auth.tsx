@@ -30,13 +30,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
-      const me = await api.me();
-      setUser(me);
+      const u = await api.me();
+      setUser(u);
     } catch {
-      clearSession();
       setUser(null);
     }
   }, []);
+
+  // Keep auth state in sync when the session is set/cleared outside of
+  // this provider (e.g. the welcome wizard completes first-run setup).
+  useEffect(() => {
+    const onChange = () => {
+      void refresh();
+    };
+    window.addEventListener("set:auth-changed", onChange);
+    return () => window.removeEventListener("set:auth-changed", onChange);
+  }, [refresh]);
 
   useEffect(() => {
     refresh().finally(() => setLoading(false));

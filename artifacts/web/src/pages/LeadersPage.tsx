@@ -55,11 +55,13 @@ export default function LeadersPage() {
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [position, setPosition] = useState("");
+  const [duesOverride, setDuesOverride] = useState("");
 
   // Edit form state
   const [editFirstName, setEditFirstName] = useState("");
   const [editLastName, setEditLastName] = useState("");
   const [editPosition, setEditPosition] = useState("");
+  const [editDuesOverride, setEditDuesOverride] = useState("");
   const [editActive, setEditActive] = useState(false);
 
   const { data: leaders, isLoading } = useQuery({
@@ -73,6 +75,7 @@ export default function LeadersPage() {
         firstName,
         lastName,
         position: position || undefined,
+        duesAmountOverrideCents: duesOverride ? Math.round(parseFloat(duesOverride) * 100) : undefined,
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["leaders"] });
@@ -81,6 +84,7 @@ export default function LeadersPage() {
       setFirstName("");
       setLastName("");
       setPosition("");
+      setDuesOverride("");
     },
     onError: (err) => toast(err.message, "error"),
   });
@@ -100,6 +104,7 @@ export default function LeadersPage() {
       firstName: string;
       lastName?: string;
       position?: string;
+      duesAmountOverrideCents?: number | null;
       isActive?: boolean;
     }) => api.updateLeader(editId!, body),
     onSuccess: () => {
@@ -110,11 +115,12 @@ export default function LeadersPage() {
     onError: (err) => toast(err.message, "error"),
   });
 
-  const openEdit = (l: { id: string; firstName: string; lastName?: string; position?: string | null; isActive: boolean }) => {
+  const openEdit = (l: { id: string; firstName: string; lastName?: string; position?: string | null; duesAmountOverrideCents?: number | null; isActive: boolean }) => {
     setEditId(l.id);
     setEditFirstName(l.firstName);
     setEditLastName(l.lastName ?? "");
     setEditPosition(l.position ?? "");
+    setEditDuesOverride(l.duesAmountOverrideCents != null ? String(l.duesAmountOverrideCents / 100) : "");
     setEditActive(l.isActive);
     setShowEdit(true);
   };
@@ -157,6 +163,9 @@ export default function LeadersPage() {
                         <Link href={`/leaders/${l.id}`} className="font-medium text-ink hover:text-pine">
                           {l.firstName} {l.lastName}
                         </Link>
+                        {l.duesAmountOverrideCents != null && (
+                          <Badge variant="warning" className="ml-2">dues {formatMoney(l.duesAmountOverrideCents)}</Badge>
+                        )}
                         {!l.isActive && <Badge variant="muted" className="ml-2">Inactive</Badge>}
                       </TableCell>
                       <TableCell className="text-muted">{l.position ?? "—"}</TableCell>
@@ -231,6 +240,15 @@ export default function LeadersPage() {
               ...LEADER_POSITIONS.map((p) => ({ value: p, label: p })),
             ]}
           />
+          <Input
+            label="Dues Override ($)"
+            value={duesOverride}
+            onChange={(e) => setDuesOverride(e.target.value)}
+            placeholder="Blank = use the cycle rate"
+            type="number"
+            step="0.01"
+            min="0"
+          />
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={() => setShowAdd(false)}>Cancel</Button>
@@ -268,6 +286,15 @@ export default function LeadersPage() {
               ...LEADER_POSITIONS.map((p) => ({ value: p, label: p })),
             ]}
           />
+          <Input
+            label="Dues Override ($)"
+            value={editDuesOverride}
+            onChange={(e) => setEditDuesOverride(e.target.value)}
+            placeholder="Blank = use the cycle rate (clears override)"
+            type="number"
+            step="0.01"
+            min="0"
+          />
           <div className="flex items-center justify-between">
             <span className="text-sm text-ink">Active</span>
             <Switch checked={editActive} onChange={setEditActive} />
@@ -280,6 +307,7 @@ export default function LeadersPage() {
               firstName: editFirstName,
               lastName: editLastName || undefined,
               position: editPosition || undefined,
+              duesAmountOverrideCents: editDuesOverride ? Math.round(parseFloat(editDuesOverride) * 100) : null,
               isActive: editActive,
             })}
             disabled={!editFirstName.trim() || updateMut.isPending}

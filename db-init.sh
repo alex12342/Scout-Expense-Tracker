@@ -1,7 +1,7 @@
 #!/bin/bash
 # =============================================================================
 # One-shot database bootstrap (supervisord [program:db-init], runs as root)
-#   waits for Postgres -> createdb -> drizzle push -> seed admin -> signal
+#   waits for Postgres -> createdb -> drizzle push -> signal
 # Idempotent: safe to run on every boot.
 # =============================================================================
 set -uo pipefail
@@ -80,14 +80,6 @@ WHERE d.is_paid = false
        WHERE dt.dues_id = d.id
          AND dt.action IN ('payment','payment_recorded','partial_payment')) >= d.amount_cents;
 SQL
-
-# --- Seed the initial admin (no-op if users already exist) ------------------
-echo "[db-init] Seeding admin user (no-op if present)..."
-if node /app/artifacts/api-server/dist/seed-admin.mjs; then
-  echo "[db-init] Admin seed done."
-else
-  echo "[db-init] WARN: admin seed did not run (will surface on first login)." >&2
-fi
 
 # --- Signal the API that the database is ready ------------------------------
 touch "$READY"

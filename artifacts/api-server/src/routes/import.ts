@@ -203,6 +203,10 @@ router.post("/scouts", requireAuth, async (req, res) => {
       const ageStr = row["age"] ?? row["Age"] ?? "";
       const age = ageStr ? (isNaN(parseInt(ageStr, 10)) ? undefined : parseInt(ageStr, 10)) : undefined;
       const bsaNumber = row["bsaNumber"] ?? row["BSA Number"] ?? row["bsa_number"] ?? undefined;
+      if (bsaNumber && !/^\d{4,9}$/.test(bsaNumber)) {
+        results.push({ row: i + 2, firstName, lastName, ok: false, error: `BSA number must be 4-9 digits (got "${bsaNumber}")` });
+        continue;
+      }
       const rank = row["rank"] ?? row["Rank"] ?? undefined;
       const isActiveStr = row["isActive"] ?? row["Is Active"] ?? row["is_active"] ?? "";
       const isActive = isActiveStr ? isActiveStr.toLowerCase() !== "false" : true;

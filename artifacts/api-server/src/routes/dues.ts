@@ -97,9 +97,14 @@ async function withDuesPaymentState<T extends DuesPaymentStateRow>(
   const paidMap = new Map(paidSums.map((r) => [r.duesId, Number(r.total)]));
   const today = new Date();
   return entries.map((e) => {
-    const amountPaidCents = Math.min(e.amountCents, paidMap.get(e.id) ?? 0);
+    // Paid-to-date comes from the payment audit trail. Entries whose isPaid
+    // flag was set directly (toggle / bulk mark-paid write no payment row)
+    // count as fully paid — matching the summary report so a row never shows
+    // status "paid" while still displaying an outstanding balance.
+    const trailCents = Math.min(e.amountCents, paidMap.get(e.id) ?? 0);
+    const amountPaidCents = e.isPaid ? e.amountCents : trailCents;
     const remainingCents = Math.max(0, e.amountCents - amountPaidCents);
-    const isPaid = e.isPaid || (e.amountCents > 0 && amountPaidCents >= e.amountCents);
+    const isPaid = e.isPaid || (e.amountCents > 0 && trailCents >= e.amountCents);
     let status: DuesPaymentState["status"];
     if (e.isWaived) status = "waived";
     else if (isPaid) status = "paid";
@@ -331,6 +336,8 @@ router.post("/cycles/:cycleId/dues", requireAuth, async (req, res) => {
       memberType: z.enum(["scout", "leader"]),
       memberId: z.string().uuid().nullable(),
       amountCents: z.number().int().min(0).optional(),
+      dueDate: z.string().optional(),
+      notes: z.string().trim().max(512).optional().or(z.literal("").transform(() => undefined)),
     })
     .safeParse(req.body);
   if (!body.success) {
@@ -338,15 +345,85 @@ router.post("/cycles/:cycleId/dues", requireAuth, async (req, res) => {
     return;
   }
 
+  const cycleId = String(req.params.cycleId);
+
+  const [cycle] = await db
+    .select({
+      id: duesCyclesTable.id,
+      scoutAmountCents: duesCyclesTable.scoutAmountCents,
+      leaderAmountCents: duesCyclesTable.leaderAmountCents,
+    })
+    .from(duesCyclesTable)
+    .where(eq(duesCyclesTable.id, cycleId))
+    .limit(1);
+  if (!cycle) {
+    res.status(404).json({ error: "Cycle not found" });
+    return;
+  }
+
+  // One entry per (cycle, memberType, member).
+  if (body.data.memberId) {
+    const [dup] = await db
+      .select({ id: duesTable.id })
+      .from(duesTable)
+      .where(
+        and(
+          eq(duesTable.cycleId, cycleId),
+          eq(duesTable.memberType, body.data.memberType),
+          eq(duesTable.memberId, body.data.memberId),
+        ),
+      )
+      .limit(1);
+    if (dup) {
+      res.status(409).json({ error: "This member already has an entry in the cycle" });
+      return;
+    }
+  }
+
+  // Default amount: the member's override if set, else the cycle rate.
+  let overrideCents: number | null = null;
+  if (body.data.memberId) {
+    const rows =
+      body.data.memberType === "scout"
+        ? await db
+            .select({ o: scoutsTable.duesAmountOverrideCents })
+            .from(scoutsTable)
+            .where(eq(scoutsTable.id, body.data.memberId))
+            .limit(1)
+        : await db
+            .select({ o: leadersTable.duesAmountOverrideCents })
+            .from(leadersTable)
+            .where(eq(leadersTable.id, body.data.memberId))
+            .limit(1);
+    overrideCents = rows[0]?.o ?? null;
+  }
+  const cycleRate = body.data.memberType === "scout" ? cycle.scoutAmountCents : cycle.leaderAmountCents;
+  const amountCents = body.data.amountCents ?? overrideCents ?? cycleRate;
+  const dueDate = body.data.dueDate ? new Date(body.data.dueDate).toISOString().slice(0, 10) : null;
+
   const [entry] = await db
     .insert(duesTable)
     .values({
-      cycleId: body.data.cycleId,
+      cycleId,
       memberType: body.data.memberType,
       memberId: body.data.memberId,
-      amountCents: body.data.amountCents ?? 0,
+      amountCents,
+      dueDate,
+      notes: body.data.notes,
     })
     .returning();
+
+  await logDuesTransaction(
+    entry.id,
+    "created",
+    (req as Request & { user?: { id: string } }).user?.id,
+    amountCents,
+    false,
+    false,
+    undefined,
+    undefined,
+  );
+
   res.status(201).json(entry);
 });
 
@@ -783,11 +860,34 @@ router.post("/cycles/:cycleId/add-members", requireAuth, async (req, res) => {
     return;
   }
 
+  // Per-member default rate: override if set, else the cycle rate (same rule as generate).
+  const scoutIds = [...new Set(toInsert.filter((m) => m.memberType === "scout").map((m) => m.memberId))];
+  const leaderIds = [...new Set(toInsert.filter((m) => m.memberType === "leader").map((m) => m.memberId))];
+  const [scoutRows, leaderRows] = await Promise.all([
+    scoutIds.length
+      ? db
+          .select({ id: scoutsTable.id, o: scoutsTable.duesAmountOverrideCents })
+          .from(scoutsTable)
+          .where(inArray(scoutsTable.id, scoutIds))
+      : Promise.resolve([] as Array<{ id: string; o: number | null }>),
+    leaderIds.length
+      ? db
+          .select({ id: leadersTable.id, o: leadersTable.duesAmountOverrideCents })
+          .from(leadersTable)
+          .where(inArray(leadersTable.id, leaderIds))
+      : Promise.resolve([] as Array<{ id: string; o: number | null }>),
+  ]);
+  const overrideMap = new Map<string, number | null>();
+  for (const r of scoutRows) overrideMap.set(r.id, r.o);
+  for (const r of leaderRows) overrideMap.set(r.id, r.o);
+
   const entries = toInsert.map((m) => ({
     cycleId,
     memberType: m.memberType,
     memberId: m.memberId,
-    amountCents: m.memberType === "scout" ? cycle.scoutAmountCents : cycle.leaderAmountCents,
+    amountCents:
+      overrideMap.get(m.memberId) ??
+      (m.memberType === "scout" ? cycle.scoutAmountCents : cycle.leaderAmountCents),
   }));
 
   const inserted = await db.insert(duesTable).values(entries).returning();
@@ -833,6 +933,26 @@ router.post("/cycles/:cycleId/generate", requireAuth, async (req, res) => {
     .limit(1);
   if (!cycle) {
     res.status(404).json({ error: "Cycle not found" });
+    return;
+  }
+
+  // Guard: refuse to regenerate a cycle whose entries have real payments.
+  // Deleting would cascade-delete the payment audit trail and orphan the
+  // dues_payment ledger rows (double-counting on re-generate).
+  const [paymentRow] = await db
+    .select({ n: count() })
+    .from(duesTransactionsTable)
+    .innerJoin(duesTable, eq(duesTransactionsTable.duesId, duesTable.id))
+    .where(
+      and(
+        eq(duesTable.cycleId, cycleId),
+        inArray(duesTransactionsTable.action, DUES_PAYMENT_ACTIONS),
+      ),
+    );
+  if (paymentRow && paymentRow.n > 0) {
+    res.status(409).json({
+      error: "This cycle has recorded dues payments. Remove them before regenerating.",
+    });
     return;
   }
 

@@ -40,7 +40,8 @@ export default function EventDetailPage() {
   const [fields, setFields] = useState<EventField[]>([]);
   const [savingFields, setSavingFields] = useState(false);
   const [showUpdateCosts, setShowUpdateCosts] = useState(false);
-  const [lineItems, setLineItems] = useState<EventLineItem[]>([]);
+  // Line items while editing: amounts are dollar strings, converted to cents on save.
+  const [lineItems, setLineItems] = useState<Array<{ name: string; amount: string; participantTypes: string[] }>>([]);
   const [showFinalize, setShowFinalize] = useState(false);
   const [finalStatuses, setFinalStatuses] = useState<Record<string, EventParticipantStatus>>({});
   const [finalOverrides, setFinalOverrides] = useState<
@@ -71,7 +72,11 @@ export default function EventDetailPage() {
   const loadLineItems = () => {
     const raw = (event as { lineItems?: EventLineItem[] | null } | null)?.lineItems;
     if (!raw) return;
-    setLineItems(raw.map((li) => ({ ...li })));
+    setLineItems(raw.map((li) => ({
+      name: li.name,
+      amount: (li.amountCents / 100).toFixed(2),
+      participantTypes: li.participantTypes ?? ["everyone"],
+    })));
   };
 
   useEffect(() => {
@@ -96,7 +101,12 @@ export default function EventDetailPage() {
 
   const saveCostsMut = useMutation({
     mutationFn: async () => {
-      const validItems = lineItems.filter((item) => item.name.trim() && item.amountCents > 0);
+      const validItems = lineItems.flatMap((item) => {
+        const amountCents = parseMoney(item.amount);
+        return item.name.trim() && amountCents != null && amountCents > 0
+          ? [{ name: item.name, amountCents, participantTypes: item.participantTypes }]
+          : [];
+      });
       if (validItems.length === 0) throw new Error("Add at least one valid line item");
       return api.updateEventCosts(id!, { lineItems: validItems });
     },
@@ -293,7 +303,9 @@ export default function EventDetailPage() {
               <Button onClick={openFinalize}>Finalize Event</Button>
             )}
             <Button variant="outline" onClick={() => setShowFields(true)}>Edit Fields</Button>
-            <Button variant="outline" onClick={() => setShowUpdateCosts(true)}>Update Costs</Button>
+            {!isFinalized && (
+              <Button variant="outline" onClick={() => setShowUpdateCosts(true)}>Update Costs</Button>
+            )}
             <Button variant="outline" onClick={exportCSV}>Export CSV</Button>
             <Button onClick={() => { setPayScoutId(participants[0]?.scoutId ?? null); setPayAmount(""); }}>Record Payment</Button>
           </div>
@@ -540,8 +552,8 @@ export default function EventDetailPage() {
                 type="number"
                 step="0.01"
                 min="0"
-                value={item.amountCents || ""}
-                onChange={(e) => setLineItems(lineItems.map((it, j) => j === i ? { ...it, amountCents: parseFloat(e.target.value) || 0 } : it))}
+                value={item.amount}
+                onChange={(e) => setLineItems(lineItems.map((it, j) => j === i ? { ...it, amount: e.target.value } : it))}
                 placeholder="0.00"
                 prefix="$"
                 className="w-32"
@@ -587,10 +599,10 @@ export default function EventDetailPage() {
               </button>
             </div>
           ))}
-          <Button variant="outline" onClick={() => setLineItems([...lineItems, { name: "", amountCents: 0, participantTypes: ["everyone"] }])} size="sm">
+          <Button variant="outline" onClick={() => setLineItems([...lineItems, { name: "", amount: "", participantTypes: ["everyone"] }])} size="sm">
             + Add Item
           </Button>
-          <p className="text-sm font-medium">Total: {formatMoney(lineItems.reduce((s, item) => s + item.amountCents, 0))}</p>
+          <p className="text-sm font-medium">Total: {formatMoney(lineItems.reduce((s, item) => s + (parseMoney(item.amount) ?? 0), 0))}</p>
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={() => setShowUpdateCosts(false)}>Cancel</Button>

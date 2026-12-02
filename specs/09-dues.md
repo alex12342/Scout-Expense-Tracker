@@ -57,7 +57,7 @@ Code: `artifacts/api-server/src/routes/dues.ts` (second-largest route file),
 | Method & path | Behavior |
 |---|---|
 | `GET /api/dues/cycles/:cycleId` | Entries for a cycle with member name joined, payment state (paidToDate, paid, remaining, derived status), ordered by name. |
-| `POST /api/dues/cycles/:cycleId/dues` | Create entry for one member (`memberType` + `memberId`, `amountCents` defaults to the cycle rate for that member type, `dueDate`, `notes`). 409 if the member already has an entry in the cycle. Audit `created`. |
+| `POST /api/dues/cycles/:cycleId/dues` | Create entry for one member (`memberType` + `memberId`, `amountCents` defaults to the member's `duesAmountOverrideCents` if set, else the cycle rate for that member type, `dueDate`, `notes`). 409 if the member already has an entry in the cycle. Audit `created`. |
 | `PATCH /api/dues/:id` | Update `amountCents`/`dueDate`/`notes`; flipping to paid sets `paidAt`; audit row. |
 | `DELETE /api/dues/:id` | Delete entry (and its audit); 409 if it has `dues_payment` ledger rows. |
 | `POST /api/dues/bulk-toggle` | `{ids[], isPaid}` — set paid state on many entries (must come before `/:id` routes). |
@@ -79,8 +79,8 @@ Code: `artifacts/api-server/src/routes/dues.ts` (second-largest route file),
 ### Retroactive membership & generation
 | Method & path | Behavior |
 |---|---|
-| `POST /api/dues/cycles/:cycleId/add-members` | `{members[]}` — create entries for members who don't yet have one (skips existing), at the cycle rate; writes a `dues_assessed` (−amount) ledger row per created entry. |
-| `POST /api/dues/cycles/:cycleId/generate` | **Regenerate all** entries for the cycle from active scouts + active leaders: deletes existing entries **without** ledger payments, creates one per active member (honoring `duesAmountOverrideCents` when set, else the cycle rate), writes `dues_assessed` rows. 409 if any existing entry has `dues_payment` rows. |
+| `POST /api/dues/cycles/:cycleId/add-members` | `{members[]}` — create entries for members who don't yet have one (skips existing), at the member's `duesAmountOverrideCents` if set, else the cycle rate; writes a `dues_assessed` (−amount) ledger row per created entry. |
+| `POST /api/dues/cycles/:cycleId/generate` | **Regenerate all** entries for the cycle from active scouts + active leaders: deletes existing entries, creates one per active member (honoring `duesAmountOverrideCents` when set, else the cycle rate), writes `dues_assessed` rows. **409** if any existing entry has `dues_payment` ledger rows (protects the payment audit trail). |
 
 ### Reports
 | Method & path | Behavior |
@@ -104,13 +104,18 @@ Code: `artifacts/api-server/src/routes/dues.ts` (second-largest route file),
 |---|---|---|
 | `DUES_PAYMENT_ACTIONS` | `payment`, `payment_recorded`, `partial_payment` | which audit rows count as paid |
 | cycle `isCurrent` | at most one | enforced in routes |
-| override rate | `duesAmountOverrideCents` (nullable per member) | `generate` honors it; no API/UI writer yet (see `02-data-model.md`) |
+| override rate | `duesAmountOverrideCents` (nullable per member) | honored by `generate`, `add-members`, and single-entry create as the default rate; written via the scout/leader roster API + UI (`03-scouts.md`, `04-leaders.md`) |
 
 ## Testing
 
 - Generate: one entry per active scout/leader, amounts = cycle rate (or
   override); `dues_assessed` ledger rows written; re-generate blocked (409)
-  once payments exist.
+  once payments exist — the guard checks `dues_transactions` payment rows for
+  the cycle's entries *before* deleting anything.
+- Add-members: a member with `duesAmountOverrideCents` set gets the override
+  amount; without it, the cycle rate.
+- Single-entry create: omitted `amountCents` falls back to
+  `override ?? cycle rate`; duplicate member in the cycle → 409.
 - `record-payment` partial: `paidToDate` accumulates across payments; entry
   flips to `isPaid` exactly when coverage ≥ amount; overpay → 400.
 - `apply-deposit` FIFO: oldest entries drained first; leftover becomes a
@@ -132,6 +137,4 @@ Code: `artifacts/api-server/src/routes/dues.ts` (second-largest route file),
 
 ## Open Questions
 
-- `duesAmountOverrideCents` is honored by `generate` but has **no API/UI
-  writer** (absent from the scout/leader zod schemas). Resolved for now as a
-  database-level knob; expose it in a spec amendment before UI work.
+None.

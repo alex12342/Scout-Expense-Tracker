@@ -21,7 +21,7 @@ Code: `artifacts/api-server/src/routes/scouts.ts`,
 | `bsaNumber` | varchar 16, **unique**, nullable | BSA membership number, validated 4–9 digits in API |
 | `rank` | varchar 64, nullable | |
 | `age` | integer, nullable | 0–120 in API |
-| `duesAmountOverrideCents` | integer, nullable | per-scout dues rate override; `null` = cycle default (see `02-data-model.md` open question — no API/UI writer yet) |
+| `duesAmountOverrideCents` | integer, nullable | per-scout default dues rate (cents); `null` = cycle default. Honored by dues `generate` + `add-members` (see `09-dues.md`) |
 | `isActive` | bool, default true | deactivation preserves history |
 
 ## Endpoints (all require auth)
@@ -29,10 +29,10 @@ Code: `artifacts/api-server/src/routes/scouts.ts`,
 | Method & path | Behavior |
 |---|---|
 | `GET /api/scouts` | All scouts ordered by `name`, each with computed `balanceCents` (SUM of their transactions). |
-| `POST /api/scouts` | Create. `firstName` required; `bsaNumber` 4–9 digits, unique (409 on conflict); `age` 0–120; `isActive` default true. 201. |
+| `POST /api/scouts` | Create. `firstName` required; `bsaNumber` 4–9 digits, unique (409 on conflict); `age` 0–120; `isActive` default true; optional `duesAmountOverrideCents` (int ≥ 0; `null`/omitted = cycle default). 201. |
 | `GET /api/scouts/:id` | Scout + `balanceCents` + `duesBreakdown {assessedCents, paidCents, remainingCents}` where assessed = SUM(dues.amountCents) for the scout, paid = SUM(transactions `dues_payment` where scoutId), remaining = max(0, assessed − paid). |
 | `GET /api/scouts/:id/ledger` | `{balanceCents, entries[]}` — chronological transactions (desc) with joined names. |
-| `PATCH /api/scouts/:id` | Partial update; re-derives `name` when first/last change; BSA uniqueness re-checked (409). |
+| `PATCH /api/scouts/:id` | Partial update; re-derives `name` when first/last change; BSA uniqueness re-checked (409). `duesAmountOverrideCents`: integer ≥ 0 sets the override, `null` clears it, omitted leaves it unchanged. |
 | `DELETE /api/scouts/:id` | Hard delete, **blocked with 409** if the scout has any transactions or event participation ("Deactivate the scout instead of deleting"). |
 
 ## Invariants
@@ -48,6 +48,7 @@ Code: `artifacts/api-server/src/routes/scouts.ts`,
 |---|---|---|
 | `bsaNumber` pattern | `^\d{4,9}$` | zod in `routes/scouts.ts` |
 | `age` range | `0–120` | zod |
+| `duesAmountOverrideCents` | `null` (cycle default) | int ≥ 0; `null` clears; used as default rate by dues generation |
 
 ## Testing
 
@@ -58,6 +59,8 @@ Code: `artifacts/api-server/src/routes/scouts.ts`,
 - Delete with history → 409 and no row removed; delete without history → 200.
 - `isActive=false` scout still lists, still has ledger, but is excluded from
   dues generation (`09-dues.md`).
+- `duesAmountOverrideCents`: create with an override stores it; PATCH sets,
+  `null` clears, omitted leaves it unchanged; non-integer/negative rejected (400).
 
 ## Acceptance Criteria
 
@@ -66,6 +69,8 @@ Code: `artifacts/api-server/src/routes/scouts.ts`,
 - [ ] `GET /scouts/:id` exposes balance and assessed/paid/remaining dues.
 - [ ] `PATCH` re-derives the legacy `name` field.
 - [ ] `DELETE` is blocked (409) while transactions or event participation exist.
+- [ ] `duesAmountOverrideCents` can be set, cleared (`null`), and left
+      unchanged (omitted) via `POST`/`PATCH`.
 
 ## Open Questions
 

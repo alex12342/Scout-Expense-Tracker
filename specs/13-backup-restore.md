@@ -33,6 +33,9 @@ frontend `SettingsPage` (export button + import file input).
 
 - `multipart/form-data`, field `file` (zip). Max 25 MB (multer memory
   storage).
+- The same restore core is exposed pre-auth as
+  `POST /api/setup/restore` (409 once any user exists) — the welcome
+  wizard's restore path (`18-welcome-wizard.md`).
 - Validation: the zip must contain **all 11 required JSON files**; any
   missing file → 400 naming the missing files.
 - Restore runs in **one DB transaction**:

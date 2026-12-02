@@ -67,9 +67,7 @@ Logs → `/app/data/*.log` (5 MB × 3 rotation).
 6. **Backfill 2**: flip dues entries whose `dues_transactions` payments
    already cover the full amount to `is_paid=true` (backfill `paid_at` from
    the last payment row).
-7. `node dist/seed-admin.mjs` — first-run admin (no-op if users exist; refuses
-   weak `DEFAULT_ADMIN_PASSWORD`).
-8. `touch /app/data/.db-ready`.
+7. `touch /app/data/.db-ready`.
 
 ### 4. `api-start.sh`
 - Loads `JWT_SECRET` from `/app/data/.jwt-secret` if the env var is unset.
@@ -111,8 +109,6 @@ proxy hop).
 | `JWT_SECRET` | auto-generated → volume | entrypoint.sh |
 | `CORS_ORIGIN` | `*` | image |
 | `LOG_LEVEL` | `info` | image |
-| `DEFAULT_ADMIN_USERNAME` | `admin` | seed |
-| `DEFAULT_ADMIN_PASSWORD` | `ChangeMe123!` | seed |
 | `PUID` / `PGID` | `1000` | entrypoint.sh |
 | `VERSION` / `GIT_SHA` | `dev` | build args |
 
@@ -123,10 +119,12 @@ docker compose up --build -d      # build + start (first build is slow)
 docker compose logs -f            # watch supervisord + all 4 processes
 docker compose ps                 # healthcheck status
 curl -fsS http://localhost:8080/api/health
-# login smoke test (fresh boot):
-curl -fsS -X POST http://localhost:8080/api/auth/login \
+# first-run smoke test (fresh boot): setup status + create the first admin:
+curl -fsS http://localhost:8080/api/setup/status        # -> { "setupRequired": true }
+curl -fsS -X POST http://localhost:8080/api/setup/admin \
   -H 'content-type: application/json' \
-  -d '{"username":"admin","password":"ChangeMe123!"}'   # -> { token }
+  -d '{"username":"admin","password":"ChangeMe123!"}'   # -> { token, user }
+# (in the browser this is the welcome wizard — 18-welcome-wizard.md)
 # persistence check:
 docker compose down && docker compose up -d              # data survives
 # full reset:
@@ -135,11 +133,12 @@ docker compose down && rm -rf ./data && docker compose up --build -d
 
 ## Testing (the dev/test loop)
 
-- Fresh boot: health 200 with `status:"ok"`, `version`, `gitSha`; login
-  succeeds with default admin; `.db-ready` present.
-- Reboot: `docker compose down && up -d` → data survives, no re-seed, JWT
-  sessions survive (same secret).
-- Reset: `rm -rf ./data` + rebuild → clean first-run (admin re-seeded).
+- Fresh boot: health 200 with `status:"ok"`, `version`, `gitSha`;
+  `/api/setup/status` → `setupRequired: true`; `.db-ready` present.
+- Reboot: `docker compose down && up -d` → data survives, JWT sessions
+  survive (same secret).
+- Reset: `rm -rf ./data` + rebuild → clean first-run (welcome wizard shown;
+  `setupRequired: true` again).
 - Healthcheck: `docker compose ps` shows healthy within start-period.
 - `drizzle-kit push` failure → db-init exits non-zero, API does not start,
   container healthcheck fails (no silent bad state).

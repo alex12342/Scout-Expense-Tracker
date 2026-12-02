@@ -62,6 +62,7 @@ export default function LedgerPage() {
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [editingTx, setEditingTx] = useState<Tx | null>(null);
+  const [editType, setEditType] = useState("");
   const [editAmount, setEditAmount] = useState("");
   const [editDesc, setEditDesc] = useState("");
   const [editDate, setEditDate] = useState("");
@@ -93,11 +94,12 @@ export default function LedgerPage() {
   });
 
   const updateTxMut = useMutation({
-    mutationFn: (data: { id: string; amount: string; description: string; occurredAt: string }) =>
+    mutationFn: (data: { id: string; amount: string; description: string; occurredAt: string; type?: string }) =>
       api.updateTransaction(data.id, {
         amount: data.amount,
         description: data.description || undefined,
         occurredAt: data.occurredAt,
+        ...(data.type ? { type: data.type } : {}),
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["ledger"] });
@@ -119,6 +121,7 @@ export default function LedgerPage() {
 
   const openEdit = (tx: Tx) => {
     setEditingTx(tx);
+    setEditType(tx.type);
     setEditAmount((tx.amountCents / 100).toFixed(2));
     setEditDesc(tx.description ?? "");
     setEditDate(new Date(tx.occurredAt).toISOString().split("T")[0]);
@@ -282,12 +285,11 @@ export default function LedgerPage() {
           <div className="space-y-4">
             <Select
               label="Type"
-              value={editingTx.type}
-              onChange={(e) => {
-                const type = e.target.value as Tx["type"];
-                setEditingTx({ ...editingTx, type });
-              }}
-              options={typeOptions.filter((o) => o.value)}
+              value={editType}
+              onChange={(e) => setEditType(e.target.value)}
+              // Event rows can't be edited via the ledger API, so event types
+              // are not offered here (see PATCH /ledger/:id guard).
+              options={typeOptions.filter((o) => o.value && !o.value.startsWith("event_"))}
             />
             <Input
               label="Amount ($)"
@@ -325,6 +327,7 @@ export default function LedgerPage() {
                   amount: editAmount,
                   description: editDesc,
                   occurredAt: dateStr,
+                  ...(editType !== editingTx.type ? { type: editType } : {}),
                 });
               }}
               disabled={updateTxMut.isPending || !editAmount}

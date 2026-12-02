@@ -37,3 +37,6 @@ pnpm-debug.log*
 
 # Local release helper (prompts for credentials at runtime — never commit)
 scripts/release.sh
+
+# Release credentials (tokens) — never commit
+scripts/*.env

@@ -5,15 +5,22 @@ const router = Router();
 
 const VERSION = process.env.VERSION ?? "dev";
 const GIT_SHA = process.env.GIT_SHA ?? "dev";
+const BUILD_DATE = process.env.BUILD_DATE ?? "dev";
 
 router.get("/", async (_req, res) => {
-  const health: { status: string; db: string; version: string; gitSha: string } =
-    {
-      status: "ok",
-      db: "unknown",
-      version: VERSION,
-      gitSha: GIT_SHA,
-    };
+  const health: {
+    status: string;
+    db: string;
+    version: string;
+    gitSha: string;
+    buildDate: string;
+  } = {
+    status: "ok",
+    db: "unknown",
+    version: VERSION,
+    gitSha: GIT_SHA,
+    buildDate: BUILD_DATE,
+  };
   try {
     const client = await getPool().connect();
     try {

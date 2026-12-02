@@ -37,17 +37,10 @@ const common = {
   banner: { js: "" },
 };
 
-await Promise.all([
-  build({
-    ...common,
-    entryPoints: [path.join(__dirname, "src/index.ts")],
-    outfile: path.join(__dirname, "dist/index.mjs"),
-  }),
-  build({
-    ...common,
-    entryPoints: [path.join(__dirname, "src/seed-admin.ts")],
-    outfile: path.join(__dirname, "dist/seed-admin.mjs"),
-  }),
-]);
+await build({
+  ...common,
+  entryPoints: [path.join(__dirname, "src/index.ts")],
+  outfile: path.join(__dirname, "dist/index.mjs"),
+});
 
 console.log("api-server build complete -> dist/*.mjs");

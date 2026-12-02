@@ -64,9 +64,14 @@ Body:
     + `event_payment` (+) + `event_refund` (−) + `event_true_up` (±).
 - `event_true_up` rows are **immutable** — blocked by
   `PATCH`/`DELETE /api/ledger/:id` (409, alongside the other event types).
-- A finalized event cannot be re-finalized (409), cost-edited, or have
-  payments/refunds recorded against changed shares — the UI hides those
-  actions when `status === "finalized"`.
+- A finalized event cannot be re-finalized (409) and `PATCH /:id/update-costs`
+  is rejected with 409 — **server-side guard**, checked after the event is
+  loaded and before any allocation or ledger work. The UI also hides the
+  Finalize and Update Costs actions when `status === "finalized"`.
+- Payments/refunds **remain allowed** after finalization so the final share
+  can still be collected; they record normal ledger rows against the
+  finalized (true-up-adjusted) balance and are capped by the participant's
+  outstanding/paid amounts exactly as before.
 
 ## Frontend behavior
 
@@ -97,6 +102,8 @@ Body:
 - Manual override on 1 of N → override honored exactly; remainder split across
   the other bearers.
 - Re-finalize → 409.
+- `PATCH /:id/update-costs` on a finalized event → 409, with no line-item or
+  allocation changes.
 - `PATCH`/`DELETE /ledger/:id` on an `event_true_up` row → 409.
 - Ledger balance after finalization: allocation + payments + true-up sums to
   the expected net per participant.
@@ -107,13 +114,13 @@ Body:
 - [ ] True-up signs are consistent: negative = owes more, positive = credit.
 - [ ] `dropped_full_refund` participants end with a final share of 0.
 - [ ] Manual overrides are exact and the remainder splits across other bearers.
-- [ ] Finalized events are locked: no re-finalize, no further payments/refunds
-      against changed shares.
+- [ ] Finalized events are locked against cost changes: re-finalize → 409 and
+      `update-costs` → 409 (server-side); payments/refunds remain allowed to
+      collect the final share.
 - [ ] Frontend preview matches the algorithm before commit.
 
 ## Open Questions
 
-- Whether `update-costs` should be blocked for finalized events (currently the
-  route does not check status; the UI hides the action). Resolved for now as a
-  UI-side guard; a spec amendment is needed if the API gains a server-side
-  guard.
+None. (`update-costs` is now blocked server-side for finalized events — 409
+before any allocation or ledger work, and the UI hides the Update Costs
+action when finalized; see Consequences and Testing above.)

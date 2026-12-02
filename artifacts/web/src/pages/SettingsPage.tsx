@@ -49,6 +49,13 @@ export default function SettingsPage() {
     enabled: isAdmin,
   });
 
+  // Build identity from GET /api/health (specs/17-Versioning.md) — the server
+  // is the single source of truth; the SPA never hard-codes a version.
+  const { data: health } = useQuery({
+    queryKey: ["health"],
+    queryFn: () => api.getHealth(),
+  });
+
   const changePwMut = useMutation({
     mutationFn: () => api.changePassword(currentPw, newPw),
     onSuccess: () => {
@@ -239,7 +246,22 @@ export default function SettingsPage() {
           <CardContent className="pt-5">
             <h2 className="mb-2 font-display text-sm font-semibold text-ink">About</h2>
             <div className="space-y-1 text-sm text-muted">
-              <p>Trailhead Ledger v0.1.0</p>
+              <p>
+                Trailhead Ledger{" "}
+                <span className="font-mono tnum">{health?.version ?? "…"}</span>
+              </p>
+              {health && (
+                <p className="text-xs">
+                  Build <span className="font-mono">{health.buildDate}</span> · commit{" "}
+                  <span className="font-mono">{health.gitSha}</span>
+                </p>
+              )}
+              {health &&
+                (health.version === "dev" ||
+                  health.gitSha === "dev" ||
+                  health.buildDate === "dev") && (
+                  <p className="text-xs italic">development build</p>
+                )}
               <p>Self-hosted troop finance tracker</p>
               <p>Single-container deployment · PostgreSQL · No external services</p>
             </div>

@@ -3,7 +3,7 @@
 #
 # One image, four supervised processes (supervisord):
 #   postgres  — embedded PostgreSQL (data under /app/data/postgres)
-#   db-init   — one-shot: createdb + drizzle push + admin seed
+#   db-init   — one-shot: createdb + drizzle push
 #   api       — Express API on 127.0.0.1:8080 (self-contained bundle)
 #   nginx     — serves the Vite build on :80 and proxies /api -> :8080
 #
@@ -34,7 +34,8 @@ COPY . .
 # Build-time identity baked into /health.
 ARG VERSION=dev
 ARG GIT_SHA=dev
-ENV VERSION=$VERSION GIT_SHA=$GIT_SHA
+ARG BUILD_DATE=dev
+ENV VERSION=$VERSION GIT_SHA=$GIT_SHA BUILD_DATE=$BUILD_DATE
 
 # Build the API (esbuild -> dist/index.mjs, db inlined) and the web bundle.
 # Typechecking is skipped here — run it locally / in CI.
@@ -81,12 +82,13 @@ RUN chmod +x /app/entrypoint.sh /app/db-init.sh /app/api-start.sh
 
 ARG VERSION=dev
 ARG GIT_SHA=dev
+ARG BUILD_DATE=dev
 ENV NODE_ENV=production
 ENV PORT=8080
 ENV DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/scout_expense_tracker
 ENV CORS_ORIGIN=*
 ENV LOG_LEVEL=info
-ENV VERSION=$VERSION GIT_SHA=$GIT_SHA
+ENV VERSION=$VERSION GIT_SHA=$GIT_SHA BUILD_DATE=$BUILD_DATE
 
 # One port in, everything behind Nginx.
 EXPOSE 80

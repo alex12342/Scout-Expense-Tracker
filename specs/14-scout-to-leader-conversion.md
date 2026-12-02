@@ -13,10 +13,6 @@ Code: `artifacts/api-server/src/routes/scouts.ts`
 (`POST /:id/convert-to-leader`),
 frontend `ScoutDetailPage` ("Convert to Leader" action).
 
-> Note: `artifacts/api-server/src/routes/convert.ts` exists in the tree but is
-> **not registered** in `routes/index.ts` — the live endpoint is the one in
-> `scouts.ts`. (See Open Questions.)
-
 ## Endpoint
 
 `POST /api/scouts/:id/convert-to-leader` (auth required)
@@ -86,7 +82,6 @@ Allowed `position` values: `assistant_leader`, `tight_leader`, `den_chief`,
 
 ## Open Questions
 
-- `routes/convert.ts` (standalone `POST /:id/convert-to-leader` router) is
-  **orphaned** — not mounted in `routes/index.ts`. Resolved for now as dead
-  code documenting an older design; either delete it or wire it up in a
-  future amendment.
+None. (`routes/convert.ts` was an orphaned duplicate of the live endpoint in
+`scouts.ts` — the live feature was verified end-to-end and the orphaned file
+was removed. The live endpoint is the one documented above.)

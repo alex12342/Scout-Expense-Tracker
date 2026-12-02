@@ -77,7 +77,6 @@ pnpm run dev:api             # API on :8080 (tsx watch) — needs Postgres + DAT
 pnpm run dev:web             # Vite dev server on :5173 (proxies /api -> :8080)
 pnpm --filter @scout-expense-tracker/db push        # drizzle-kit push
 pnpm --filter @scout-expense-tracker/db push-force  # push --force (no prompt)
-pnpm --filter @scout-expense-tracker/api-server seed # admin seed
 ```
 
 **There is no unit-test suite.** Verification is `pnpm run typecheck` +
@@ -93,8 +92,6 @@ pnpm --filter @scout-expense-tracker/api-server seed # admin seed
 | `JWT_SECRET` | *(auto-generated)* | if unset, generated once → `/app/data/.jwt-secret`; **required** or auth throws |
 | `CORS_ORIGIN` | `*` | comma-separated origins or `*` |
 | `LOG_LEVEL` | `info` | pino level |
-| `DEFAULT_ADMIN_USERNAME` | `admin` | first-run seed only (users table empty) |
-| `DEFAULT_ADMIN_PASSWORD` | `ChangeMe123!` | first-run seed only; must pass strength check |
 | `PUID` / `PGID` | `1000` | Unraid host uid/gid for volume ownership |
 | `VERSION` / `GIT_SHA` | `dev` | baked into image; surfaced at `/api/health` |
 
@@ -118,6 +115,8 @@ pnpm --filter @scout-expense-tracker/api-server seed # admin seed
 | 14 | [Scout → leader conversion](14-scout-to-leader-conversion.md) | active |
 | 15 | [Web frontend](15-web-frontend.md) | active |
 | 16 | [Docker deployment & boot sequence](16-docker-deployment.md) | active |
+| 17 | [Versioning & About card](17-Versioning.md) | active |
+| 18 | [Welcome wizard (first-run setup)](18-welcome-wizard.md) | active |
 
 ## Testing (for this document)
 

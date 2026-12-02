@@ -9,6 +9,7 @@ services:
       args:
         VERSION: ${VERSION:-dev}
         GIT_SHA: ${GIT_SHA:-dev}
+        BUILD_DATE: ${BUILD_DATE:-dev}
     image: scout-expense-tracker:${VERSION:-dev}
     container_name: scout-expense-tracker
     restart: unless-stopped
@@ -27,9 +28,8 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-info}
       # Optional: pin the JWT secret. Leave unset to auto-generate + persist.
       # - JWT_SECRET=${JWT_SECRET:-}
-      # First-run admin seed (only used when the users table is empty).
-      - DEFAULT_ADMIN_USERNAME=${DEFAULT_ADMIN_USERNAME:-admin}
-      - DEFAULT_ADMIN_PASSWORD=${DEFAULT_ADMIN_PASSWORD:-ChangeMe123!}
+      # First-run admin is created in the welcome wizard (specs/18-welcome-wizard.md)
+      # or via POST /api/setup/admin — there is no env-based admin seed.
     volumes:
       - ./data:/app/data
     healthcheck:

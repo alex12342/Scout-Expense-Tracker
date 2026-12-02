@@ -9,33 +9,44 @@ Bulk-load scouts and leaders from CSV. The import **upserts by full name**:
 an existing member is updated, a new one is created. BSA numbers are
 validated and must not collide with another member.
 
-Code: `artifacts/api-server/src/routes/import.ts`,
-`artifacts/api-server/src/lib/csv.ts` (parse helper).
+Code: `artifacts/api-server/src/routes/import.ts` (CSV parse helper inlined),
+`artifacts/web/src/pages/WelcomeWizard.tsx` + `artifacts/web/src/lib/csv.ts`
+(client-side parse + column mapping, see `18-welcome-wizard.md`).
 
 ## Endpoints (auth required)
 
 | Method & path | Behavior |
 |---|---|
-| `POST /api/import/scouts` | multipart or raw CSV body. Header row required. Returns `{imported: number, errors: {row, field?, message}[]}` (row numbers are 1-based data rows). |
+| `POST /api/import/scouts` | JSON body `{ csv: string }` — raw CSV text, header row required. Returns `{ results: {row, firstName, lastName, ok, error?}[] }` where `row` is the physical line number in the file (header = line 1) and every data row appears exactly once. |
 | `POST /api/import/leaders` | Same contract for leaders. |
 
 ## Column mapping
 
-| Field | Accepted headers (case-insensitive) |
+| Field | Accepted headers (exact, trimmed) |
 |---|---|
-| `firstName` | `firstName`, `First Name`, `first_name`, `first` |
-| `lastName` | `lastName`, `Last Name`, `last_name`, `last` |
-| `bsaNumber` | `bsaNumber`, `BSA Number`, `bsa_number`, `bsa` |
-| `rank` | `rank` |
-| `age` | `age` |
+| `firstName` | `firstName`, `First Name`, `first_name` |
+| `lastName` | `lastName`, `Last Name`, `last_name` |
+| `bsaNumber` | `bsaNumber`, `BSA Number`, `bsa_number` |
+| `rank` | `rank`, `Rank` |
+| `age` | `age`, `Age` |
+| `isActive` | `isActive`, `Is Active`, `is_active` (anything not `false` → active) |
 | `position` (leaders) | `position`, `Position` |
 
 - `firstName` is **required** on every data row (missing → row error).
-- `bsaNumber`, when present, must be 4–9 digits; a collision with a
-  *different* existing scout is a row error (does not stop the import).
-- Rows that fail are reported in `errors[]`; valid rows in the same file are
-  still imported (no all-or-nothing).
+- `bsaNumber`, when present, must be 4–9 digits; a collision with an
+  existing scout is a row error (does not stop the import).
+- Rows that fail appear in `results[]` with `ok: false` + `error`; valid
+  rows in the same file are still imported (no all-or-nothing).
 - Existing member match = exact `firstName + " " + lastName` (trimmed).
+
+## UI
+
+The import is exposed in the welcome wizard's optional import step
+(`18-welcome-wizard.md`): pick a CSV file, map each file column to an
+accepted field (or ignore it), import, and review per-row results. The
+client re-serializes the mapped rows under the canonical headers above and
+posts the plain CSV text, so this endpoint's contract is unchanged. There is
+no Settings-screen import form.
 
 ## Invariants
 
@@ -70,6 +81,5 @@ Code: `artifacts/api-server/src/routes/import.ts`,
 
 ## Open Questions
 
-- The web app has `api.importScouts`/`api.importLeaders` clients but **no UI
-  wired to them** as of this writing. Resolved as API-only for now; a spec
-  amendment is required before adding the settings-screen import form.
+None. (The import UI ships as the welcome wizard's optional import step —
+see the UI section above and `18-welcome-wizard.md`.)

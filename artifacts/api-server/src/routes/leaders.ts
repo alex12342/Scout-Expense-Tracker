@@ -17,6 +17,8 @@ const leaderSchema = z.object({
   firstName: z.string().trim().min(1, "First name is required").max(128),
   lastName: z.string().trim().max(128).optional().or(z.literal("").transform(() => undefined)),
   position: z.string().trim().max(64).optional().or(z.literal("").transform(() => undefined)),
+  // Per-leader default dues rate (cents). null/omitted = cycle rate.
+  duesAmountOverrideCents: z.number().int().min(0).nullable().optional(),
   isActive: z.boolean().default(true),
 });
 

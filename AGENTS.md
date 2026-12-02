@@ -22,8 +22,11 @@ pnpm run dev:api             # API on :8080 (tsx watch) — needs a live Postgre
 pnpm run dev:web             # Vite dev server on :5173 (proxies /api -> :8080)
 pnpm --filter @scout-expense-tracker/db push        # drizzle-kit push (apply schema)
 pnpm --filter @scout-expense-tracker/db push-force  # push --force (no prompt)
-pnpm --filter @scout-expense-tracker/api-server seed # run the admin seed
 ```
+
+There is **no admin seed**: first-run admin creation goes through the
+welcome wizard (`specs/18-welcome-wizard.md`) or its headless equivalent,
+`POST /api/setup/admin` (public only while the users table is empty).
 
 Run a single package's typecheck/build:
 ```bash
@@ -44,8 +47,6 @@ the Docker smoke test below.
 | `JWT_SECRET` | *(auto-generated)* | if unset, generated once → `/app/data/.jwt-secret`. **Required** or auth throws. |
 | `CORS_ORIGIN` | `*` | comma-separated origins or `*` |
 | `LOG_LEVEL` | `info` | pino level |
-| `DEFAULT_ADMIN_USERNAME` | `admin` | first-run seed only (when users table empty) |
-| `DEFAULT_ADMIN_PASSWORD` | `ChangeMe123!` | first-run seed only; must pass strength check |
 | `PUID` / `PGID` | `1000` | Unraid host uid/gid for volume file ownership |
 
 ## Architecture (single container)
@@ -53,7 +54,7 @@ the Docker smoke test below.
 `supervisord` (PID 1 after `entrypoint.sh`) runs four programs, in priority order:
 
 1. **postgres** — embedded PostgreSQL 15, data dir `/app/data/postgres` (runs as the `postgres` user).
-2. **db-init** — *one-shot*: wait for pg → `createdb` → `drizzle-kit push --force` → seed admin → write `/app/data/.db-ready`.
+2. **db-init** — *one-shot*: wait for pg → `createdb` → `drizzle-kit push --force` → write `/app/data/.db-ready`.
 3. **api** — waits for `.db-ready`, then `node dist/index.mjs` on :8080.
 4. **nginx** — serves `artifacts/web/dist` on :80, proxies `/api` → `127.0.0.1:8080`.
 
@@ -98,9 +99,10 @@ curl -fsS http://localhost:8080/api/health
 Smoke test a fresh boot (data in `./data`):
 ```bash
 curl -fsS http://localhost:8080/api/health
-curl -fsS -X POST http://localhost:8080/api/auth/login \
+curl -fsS http://localhost:8080/api/setup/status        # -> { "setupRequired": true }
+curl -fsS -X POST http://localhost:8080/api/setup/admin \
   -H 'content-type: application/json' \
-  -d '{"username":"admin","password":"ChangeMe123!"}'   # -> { token }
+  -d '{"username":"admin","password":"ChangeMe123!"}'   # -> { token, user }
 ```
 Persistence check: `docker compose down && docker compose up -d` → data survives.
 

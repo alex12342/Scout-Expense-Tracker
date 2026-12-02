@@ -55,11 +55,17 @@ export function ButtonLoading({
 }: ButtonProps & { children?: ReactNode }) {
   return (
     <button
-      className={cn(buttonVariants({ variant, size }), "opacity-70 cursor-wait", className)}
-      disabled={true}
+      className={cn(
+        buttonVariants({ variant, size }),
+        disabled && "opacity-70 cursor-wait",
+        className
+      )}
+      disabled={disabled}
       {...props}
     >
-      <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+      {disabled && (
+        <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+      )}
       {children}
     </button>
   );

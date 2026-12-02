@@ -39,6 +39,7 @@ export default function ScoutsPage() {
   const [bsaNumber, setBsaNumber] = useState("");
   const [rank, setRank] = useState("");
   const [age, setAge] = useState("");
+  const [duesOverride, setDuesOverride] = useState("");
 
   // Edit form state
   const [editFirstName, setEditFirstName] = useState("");
@@ -46,6 +47,7 @@ export default function ScoutsPage() {
   const [editBsaNumber, setEditBsaNumber] = useState("");
   const [editRank, setEditRank] = useState("");
   const [editAge, setEditAge] = useState("");
+  const [editDuesOverride, setEditDuesOverride] = useState("");
   const [editActive, setEditActive] = useState(false);
 
   const { data: scouts, isLoading } = useQuery({
@@ -61,6 +63,7 @@ export default function ScoutsPage() {
         bsaNumber: bsaNumber || undefined,
         rank: rank || undefined,
         age: age ? parseInt(age, 10) : undefined,
+        duesAmountOverrideCents: duesOverride ? Math.round(parseFloat(duesOverride) * 100) : undefined,
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["scouts"] });
@@ -72,6 +75,7 @@ export default function ScoutsPage() {
       setBsaNumber("");
       setRank("");
       setAge("");
+      setDuesOverride("");
     },
     onError: (err) => toast(err.message, "error"),
   });
@@ -94,6 +98,7 @@ export default function ScoutsPage() {
       bsaNumber?: string;
       rank?: string;
       age?: number | null;
+      duesAmountOverrideCents?: number | null;
       isActive?: boolean;
     }) => api.updateScout(editId!, body),
     onSuccess: () => {
@@ -105,13 +110,14 @@ export default function ScoutsPage() {
     onError: (err) => toast(err.message, "error"),
   });
 
-  const openEdit = (s: { id: string; firstName: string; lastName?: string | null; bsaNumber?: string | null; rank?: string | null; age?: number | null; isActive: boolean }) => {
+  const openEdit = (s: { id: string; firstName: string; lastName?: string | null; bsaNumber?: string | null; rank?: string | null; age?: number | null; duesAmountOverrideCents?: number | null; isActive: boolean }) => {
     setEditId(s.id);
     setEditFirstName(s.firstName);
     setEditLastName(s.lastName ?? "");
     setEditBsaNumber(s.bsaNumber ?? "");
     setEditRank(s.rank ?? "");
     setEditAge(s.age?.toString() ?? "");
+    setEditDuesOverride(s.duesAmountOverrideCents != null ? String(s.duesAmountOverrideCents / 100) : "");
     setEditActive(s.isActive);
     setShowEdit(true);
   };
@@ -156,6 +162,9 @@ export default function ScoutsPage() {
                         <Link href={`/scouts/${s.id}`} className="font-medium text-ink hover:text-pine">
                           {s.name}
                         </Link>
+                        {s.duesAmountOverrideCents != null && (
+                          <Badge variant="warning" className="ml-2" >dues {formatMoney(s.duesAmountOverrideCents)}</Badge>
+                        )}
                         {!s.isActive && <Badge variant="muted" className="ml-2">Inactive</Badge>}
                       </TableCell>
                       <TableCell className="text-muted">{s.rank ?? "—"}</TableCell>
@@ -254,6 +263,15 @@ export default function ScoutsPage() {
               { value: "Eagle", label: "Eagle" },
             ]}
           />
+          <Input
+            label="Dues Override ($)"
+            value={duesOverride}
+            onChange={(e) => setDuesOverride(e.target.value)}
+            placeholder="Blank = use the cycle rate"
+            type="number"
+            step="0.01"
+            min="0"
+          />
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={() => setShowAdd(false)}>Cancel</Button>
@@ -313,6 +331,15 @@ export default function ScoutsPage() {
               { value: "Eagle", label: "Eagle" },
             ]}
           />
+          <Input
+            label="Dues Override ($)"
+            value={editDuesOverride}
+            onChange={(e) => setEditDuesOverride(e.target.value)}
+            placeholder="Blank = use the cycle rate (clears override)"
+            type="number"
+            step="0.01"
+            min="0"
+          />
           <div className="flex items-center justify-between">
             <span className="text-sm text-ink">Active</span>
             <Switch checked={editActive} onChange={setEditActive} />
@@ -326,6 +353,7 @@ export default function ScoutsPage() {
             bsaNumber: editBsaNumber || undefined,
             rank: editRank || undefined,
             age: editAge ? parseInt(editAge, 10) : null,
+            duesAmountOverrideCents: editDuesOverride ? Math.round(parseFloat(editDuesOverride) * 100) : null,
             isActive: editActive,
           })} disabled={!editFirstName.trim() || updateMut.isPending}>
             {updateMut.isPending ? "Saving…" : "Save"}

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "../lib/api";
-import { formatMoney, evenSplit } from "../lib/money";
+import { formatMoney, parseMoney } from "../lib/money";
 import {
   Badge,
   Button,
@@ -35,10 +35,12 @@ export default function EventsPage() {
   const [name, setName] = useState("");
   const [eventDate, setEventDate] = useState("");
   const [description, setDescription] = useState("");
-  const [selectedScouts, setSelectedScouts] = useState<string[]>([]);
+  // Participant ids cover both scouts and leaders (uuid keys).
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [allocations, setAllocations] = useState<Record<string, string>>({});
-  const [lineItems, setLineItems] = useState<Array<{ name: string; amountCents: number; participantTypes: string[] }>>([
-    { name: "", amountCents: 0, participantTypes: ["everyone"] },
+  // Line item amounts are dollar strings while editing; converted to cents on submit.
+  const [lineItems, setLineItems] = useState<Array<{ name: string; amount: string; participantTypes: string[] }>>([
+    { name: "", amount: "", participantTypes: ["everyone"] },
   ]);
 
   const { data: events, isLoading } = useQuery({
@@ -51,26 +53,35 @@ export default function EventsPage() {
     queryFn: () => api.listScouts(),
   });
 
-  const toggleScout = (id: string) => {
-    setSelectedScouts((prev) =>
+  const { data: leaders } = useQuery({
+    queryKey: ["leaders", "active"],
+    queryFn: () => api.listLeaders(),
+  });
+
+  const toggleParticipant = (id: string) => {
+    setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id],
     );
   };
 
-  const updateAllocation = (scoutId: string, val: string) => {
-    setAllocations((prev) => ({ ...prev, [scoutId]: val }));
+  const updateAllocation = (memberId: string, val: string) => {
+    setAllocations((prev) => ({ ...prev, [memberId]: val }));
   };
 
   const createMut = useMutation({
     mutationFn: () => {
-      const validLineItems = lineItems.filter((item) => item.name.trim() && item.amountCents > 0);
+      const validLineItems = lineItems.flatMap((item) => {
+        const amountCents = parseMoney(item.amount);
+        return item.name.trim() && amountCents != null && amountCents > 0
+          ? [{ name: item.name, amountCents, participantTypes: item.participantTypes }]
+          : [];
+      });
       if (validLineItems.length === 0) throw new Error("Add at least one valid line item");
-      const participants = selectedScouts.map((sid) => {
-        const allocStr = allocations[sid];
-        return {
-          scoutId: sid,
-          amountAllocatedCents: allocStr ? parseFloat(allocStr) : undefined,
-        };
+      const scoutIds = new Set((scouts ?? []).map((s) => s.id));
+      const participants = selectedIds.map((id) => {
+        const allocCents = allocations[id] ? parseMoney(allocations[id]) : null;
+        const override = allocCents != null ? { amountAllocatedCents: allocCents } : {};
+        return scoutIds.has(id) ? { scoutId: id, ...override } : { leaderId: id, ...override };
       });
       return api.createEvent({
         name,
@@ -88,12 +99,21 @@ export default function EventsPage() {
       setName("");
       setEventDate("");
       setDescription("");
-      setSelectedScouts([]);
+      setSelectedIds([]);
       setAllocations({});
-      setLineItems([{ name: "", amountCents: 0, participantTypes: ["everyone"] }]);
+      setLineItems([{ name: "", amount: "", participantTypes: ["everyone"] }]);
     },
     onError: (err) => toast(err.message, "error"),
   });
+
+  // Live line-item total in cents, used for split previews.
+  const lineItemTotalCents = lineItems.reduce((s, item) => s + (parseMoney(item.amount) ?? 0), 0);
+
+  // Combined active scout + leader roster for the participant picker.
+  const memberOptions = [
+    ...(scouts ?? []).filter((s) => s.isActive).map((s) => ({ id: s.id, name: s.name })),
+    ...(leaders ?? []).filter((l) => l.isActive).map((l) => ({ id: l.id, name: l.name })),
+  ];
 
   const deleteMut = useMutation({
     mutationFn: (id: string) => api.deleteEvent(id),
@@ -202,7 +222,7 @@ export default function EventsPage() {
           <div>
             <div className="mb-2 flex items-center justify-between">
               <p className="text-sm font-medium text-ink-soft">Cost Items</p>
-              <Button variant="ghost" size="sm" onClick={() => setLineItems([...lineItems, { name: "", amountCents: 0, participantTypes: ["everyone"] }])}>
+              <Button variant="ghost" size="sm" onClick={() => setLineItems([...lineItems, { name: "", amount: "", participantTypes: ["everyone"] }])}>
                 + Add Item
               </Button>
             </div>
@@ -219,8 +239,8 @@ export default function EventsPage() {
                     type="number"
                     step="0.01"
                     min="0"
-                    value={item.amountCents || ""}
-                    onChange={(e) => setLineItems(lineItems.map((it, j) => j === i ? { ...it, amountCents: parseFloat(e.target.value) || 0 } : it))}
+                    value={item.amount}
+                    onChange={(e) => setLineItems(lineItems.map((it, j) => j === i ? { ...it, amount: e.target.value } : it))}
                     placeholder="0.00"
                     prefix="$"
                     className="w-32"
@@ -268,33 +288,32 @@ export default function EventsPage() {
               ))}
             </div>
             <p className="mt-1 text-xs text-muted">
-              Total: {formatMoney(lineItems.reduce((s, item) => s + item.amountCents, 0))}
+              Total: {formatMoney(lineItemTotalCents)}
             </p>
           </div>
 
-          {/* Scout picker */}
+          {/* Participant picker (scouts + leaders) */}
           <div>
             <p className="mb-2 text-sm font-medium text-ink-soft">Participants</p>
-            {!scouts || scouts.length === 0 ? (
-              <p className="text-sm text-muted">No scouts registered yet.</p>
+            {memberOptions.length === 0 ? (
+              <p className="text-sm text-muted">No scouts or leaders registered yet.</p>
             ) : (
               <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-line p-2">
-                {scouts.filter((s) => s.isActive).map((s) => {
-                  const isSel = selectedScouts.includes(s.id);
-                  const totalAmount = lineItems.reduce((s, item) => s + item.amountCents, 0);
-                  const defaultSplit = totalAmount && selectedScouts.length > 0
-                    ? formatMoney(Math.round((totalAmount * 100) / selectedScouts.length))
+                {memberOptions.map((m) => {
+                  const isSel = selectedIds.includes(m.id);
+                  const defaultSplit = lineItemTotalCents > 0 && selectedIds.length > 0
+                    ? formatMoney(Math.round(lineItemTotalCents / selectedIds.length))
                     : null;
                   return (
-                    <div key={s.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-pine-soft/30">
+                    <div key={m.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-pine-soft/30">
                       <input
                         type="checkbox"
                         checked={isSel}
-                        onChange={() => toggleScout(s.id)}
+                        onChange={() => toggleParticipant(m.id)}
                         className="h-4 w-4 rounded border-line text-pine focus:ring-pine"
                       />
                       <span className={`flex-1 text-sm ${isSel ? "font-medium text-ink" : "text-muted"}`}>
-                        {s.name}
+                        {m.name}
                       </span>
                       {isSel && (
                         <input
@@ -302,8 +321,8 @@ export default function EventsPage() {
                           step="0.01"
                           min="0"
                           placeholder={defaultSplit ? defaultSplit.replace("$", "") : "auto"}
-                          value={allocations[s.id] ?? ""}
-                          onChange={(e) => updateAllocation(s.id, e.target.value)}
+                          value={allocations[m.id] ?? ""}
+                          onChange={(e) => updateAllocation(m.id, e.target.value)}
                           className="h-7 w-24 rounded border border-line bg-surface px-2 text-right font-mono text-xs tnum"
                           title="Override split amount (leave blank for even split)"
                         />
@@ -313,10 +332,10 @@ export default function EventsPage() {
                 })}
               </div>
             )}
-            {selectedScouts.length > 0 && lineItems.some((item) => item.amountCents > 0) && (
+            {selectedIds.length > 0 && lineItemTotalCents > 0 && (
               <p className="mt-1 text-xs text-muted">
-                Even split: {formatMoney(Math.round((lineItems.reduce((s, item) => s + item.amountCents, 0) * 100) / selectedScouts.length))} each
-                ({selectedScouts.length} scouts)
+                Even split: {formatMoney(Math.round(lineItemTotalCents / selectedIds.length))} each
+                ({selectedIds.length} participants)
               </p>
             )}
           </div>
@@ -325,7 +344,7 @@ export default function EventsPage() {
           <Button variant="ghost" onClick={() => setShowCreate(false)}>Cancel</Button>
           <Button
             onClick={() => createMut.mutate()}
-            disabled={!name.trim() || !eventDate || lineItems.filter((i) => i.amountCents > 0).length === 0 || selectedScouts.length === 0 || createMut.isPending}
+            disabled={!name.trim() || !eventDate || lineItemTotalCents <= 0 || createMut.isPending}
           >
             {createMut.isPending ? "Creating…" : "Create Event"}
           </Button>

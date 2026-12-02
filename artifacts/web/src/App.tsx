@@ -1,6 +1,9 @@
 import { useEffect } from "react";
 import { Switch, Route, useLocation } from "wouter";
+import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "./lib/auth";
+import { api } from "./lib/api";
+import WelcomeWizard from "./pages/WelcomeWizard";
 import AppShell from "./components/AppShell";
 import { Spinner } from "./components/ui";
 import LoginPage from "./pages/LoginPage";
@@ -41,10 +44,23 @@ function RedirectNote({ text, to }: { text: string; to: string }) {
 
 export default function App() {
   const { user, loading } = useAuth();
+  const {
+    data: setup,
+    isPending: setupPending,
+  } = useQuery({
+    queryKey: ["setup-status"],
+    queryFn: () => api.getSetupStatus(),
+    enabled: !user,
+  });
 
   if (loading) return <FullScreenSpinner />;
 
   if (!user) {
+    // Fresh install (no users yet) — nobody can log in, so the welcome
+    // wizard is the only way in (specs/18-welcome-wizard.md).
+    if (setupPending) return <FullScreenSpinner />;
+    if (setup?.setupRequired) return <WelcomeWizard />;
+
     return (
       <Switch>
         <Route path="/login">

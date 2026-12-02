@@ -24,6 +24,11 @@ Code: `lib/db/src/index.ts`, `lib/db/src/schema/*`.
   money-related references both: `transactions.scout_id` /
   `transactions.leader_id`; `event_participants` enforces exactly-one via
   CHECK `(scout_id IS NOT NULL) <> (leader_id IS NOT NULL)`.
+- **Dues rate override**: `scouts.dues_amount_override_cents` /
+  `leaders.dues_amount_override_cents` (nullable cents) hold a per-member
+  default dues rate. Settable via the roster API/UI (integer ≥ 0; `null`
+  clears); `null` = use the cycle rate. Honored by dues `generate` and
+  `add-members` (see `09-dues.md`).
 - **FK behavior**:
   - `transactions.*` (scout/leader/bank/event/participant) → `ON DELETE SET NULL`
     (financial history survives member deletion).
@@ -117,8 +122,4 @@ Code: `lib/db/src/index.ts`, `lib/db/src/schema/*`.
 
 ## Open Questions
 
-- `duesAmountOverrideCents` exists on `scouts`/`leaders` and is honored by
-  dues generation, but **no API route or UI currently sets it** (not in the
-  scout/leader zod schemas). Resolved for now by documenting it as
-  database-level configuration; a spec amendment is required before exposing
-  it in the API/UI.
+None.

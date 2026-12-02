@@ -49,17 +49,18 @@ docker run -d \
 
 This maps the app to **`http://localhost:8080`** and stores all data in `~/scout-ledger-data`.
 
-> The first boot takes a few seconds while it initializes the database and creates your admin account.
+> The first boot takes a few seconds while it initializes the database.
 
-### 3. Open it and sign in
+### 3. Open it and complete the welcome wizard
 
 1. Go to **`http://localhost:8080`**.
-2. Sign in with the default account:
-   - **Username:** `admin`
-   - **Password:** `ChangeMe123!`
-3. **Change the password immediately** (Settings → Change Password).
-
-That's it — the app is ready to use.
+2. The **welcome wizard** walks you through first-time setup:
+   - Create your **admin account** (username + a strong password).
+   - Add your **bank account** (one required; add more if you like).
+   - **Optionally import your existing scout/leader roster** from a CSV
+     (you pick which columns map to which fields).
+   - …or, instead of starting fresh, **restore from a backup**.
+3. That's it — the app is ready to use.
 
 ---
 
@@ -87,9 +88,6 @@ services:
     environment:
       - PUID=1000
       - PGID=1000
-      # Optional: set your own first-run admin password
-      # - DEFAULT_ADMIN_USERNAME=admin
-      # - DEFAULT_ADMIN_PASSWORD=YourStrongPass1
 ```
 
 Then start it:
@@ -115,12 +113,14 @@ On the very first start the container will:
 
 1. Start its embedded PostgreSQL.
 2. Create the `scout_expense_tracker` database and apply the schema.
-3. Create the **admin user** from your environment (defaults: `admin` / `ChangeMe123!`).
-4. Start the API and the web UI.
+3. Start the API and the web UI.
+
+Then, the **first time you open the app**, the welcome wizard asks you to
+create the admin account (and set up a bank account, import a roster, or
+restore a backup). There is no default admin password — the first account is
+always yours to create.
 
 After that, every restart is instant and your data is preserved.
-
-> **Note:** The default admin password is only used **once**, on first boot, when no users exist yet. Changing `DEFAULT_ADMIN_PASSWORD` later has no effect — use Settings → Change Password instead.
 
 ---
 
@@ -145,8 +145,6 @@ All of these are optional and have sensible defaults. Set them in `docker-compos
 | `LOG_LEVEL` | `info` | Log verbosity: `debug`, `info`, `warn`, `error`. |
 | `CORS_ORIGIN` | `*` | Allowed origins (comma-separated) if you call the API from another host. Leave `*` behind a proxy. |
 | `JWT_SECRET` | *(auto-generated)* | Secret for signing login tokens. If unset, one is generated on first boot and stored in the data folder, so sessions survive restarts. Set it to a fixed value if you prefer. |
-| `DEFAULT_ADMIN_USERNAME` | `admin` | Username for the **first-run** admin only. |
-| `DEFAULT_ADMIN_PASSWORD` | `ChangeMe123!` | Password for the **first-run** admin only (min 8 chars, must include a letter and a number). |
 
 > The database is **embedded** in the container and is not exposed to the outside. You do not need to run a separate PostgreSQL.
 

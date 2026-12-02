@@ -25,6 +25,8 @@ const scoutSchema = z.object({
     .or(z.literal("").transform(() => undefined)),
   rank: z.string().trim().max(64).optional().or(z.literal("").transform(() => undefined)),
   age: z.number().int().min(0).max(120).optional().or(z.literal(0).transform(() => undefined)),
+  // Per-scout default dues rate (cents). null/omitted = cycle rate.
+  duesAmountOverrideCents: z.number().int().min(0).nullable().optional(),
   isActive: z.boolean().default(true),
 });
 
@@ -268,7 +270,7 @@ router.post("/:id/convert-to-leader", requireAuth, async (req, res) => {
     return newLeader;
   });
 
-  res.json(leader);
+  res.status(201).json(leader);
 });
 
 export default router;

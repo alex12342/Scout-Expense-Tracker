@@ -26,6 +26,11 @@ import { usersTable } from "./users";
  *   bank_expense       —              - (money out)
  *   bank_adjustment    —              ± (correction)
  *   scout_adjustment   ± (correction) —
+ *   dues_assessed      - (assessed)   — (no cash yet)
+ *   dues_payment       + (paid dues)  + (money in)
+ *   dues_refund        - (refund)     - (money out)
+ *   dues_waiver        + (waived off) — (reversal, no cash)
+ *   dues_removed       + (entry gone) — (reversal on delete, no cash)
  *
  * Scout balance   = SUM(amountCents) WHERE scout_id = X
  *   -> positive: troop owes the scout (credit)
@@ -47,6 +52,8 @@ export const TRANSACTION_TYPES = [
   "dues_payment",
   "dues_refund",
   "dues_assessed",
+  "dues_waiver",
+  "dues_removed",
 ] as const;
 export type TransactionType = (typeof TRANSACTION_TYPES)[number];
 

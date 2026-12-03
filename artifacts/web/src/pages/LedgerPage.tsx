@@ -47,6 +47,9 @@ const TYPE_DISPLAY: Record<string, string> = {
   bank_adjustment: "Bank Adjustment",
   scout_adjustment: "Scout Adjustment",
   dues_payment: "Dues Payment",
+  dues_waiver: "Dues Waiver",
+  dues_removed: "Dues Removed",
+  dues_assessed: "Dues Assessment",
   dues_refund: "Dues Refund",
   reimbursement: "Reimbursement",
 };

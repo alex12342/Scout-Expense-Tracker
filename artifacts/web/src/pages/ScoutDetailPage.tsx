@@ -229,6 +229,9 @@ export default function ScoutDetailPage() {
     bank_expense: "Bank Expense",
     bank_adjustment: "Bank Adjustment",
     dues_payment: "Dues Payment",
+    dues_waiver: "Dues Waiver",
+    dues_removed: "Dues Removed",
+    dues_assessed: "Dues Assessment",
     dues_refund: "Dues Refund",
     opening_balance: "Opening Balance",
   };

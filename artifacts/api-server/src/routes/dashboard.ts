@@ -136,13 +136,18 @@ router.get("/", requireAuth, async (_req, res) => {
       savingsCents: accountRows
         .filter((a) => a.accountType === "savings")
         .reduce((s, a) => s + a.balanceCents, 0),
+      // Member ledger balances are the single source of truth for what is owed:
+      // dues_assessed/dues_payment and event_allocation/event_payment/refund
+      // transactions already flow into every member's balance. Adding the
+      // per-table outstanding amounts (dues / events) on top double-counts them.
       scoutCreditCents: scoutCreditCents,
-      scoutDebtCents: scoutDebtCents + scoutOutstanding,
+      scoutDebtCents: scoutDebtCents,
       leaderCreditCents: leaderCreditCents,
-      leaderDebtCents: leaderDebtCents + leaderOutstanding,
+      leaderDebtCents: leaderDebtCents,
+      // Informational per-card values (not summed into the owed totals):
       eventsOutstandingCents: outstandingCents,
       duesOutstandingCents: totalOutstanding,
-      totalOwedToTroopCents: scoutDebtCents + leaderDebtCents + outstandingCents + totalOutstanding,
+      totalOwedToTroopCents: scoutDebtCents + leaderDebtCents,
     },
   });
 });

@@ -41,7 +41,7 @@ async function logDuesTransaction(
 }
 
 // Audit-trail actions that represent actual payments against a dues entry.
-const DUES_PAYMENT_ACTIONS = ["payment", "payment_recorded", "partial_payment"];
+const DUES_PAYMENT_ACTIONS = ["payment", "payment_recorded", "partial_payment", "payment_reversed"];
 
 // Total already paid toward a dues entry (from the payment audit trail).
 async function paidToDateCents(duesId: string): Promise<number> {
@@ -115,31 +115,128 @@ async function withDuesPaymentState<T extends DuesPaymentStateRow>(
   });
 }
 
-// Create a ledger transaction when a dues entry is marked paid.
-async function createDuesLedgerTransaction(
-  cycle: { label: string; bankAccountId: string | null },
-  memberType: "scout" | "leader",
-  memberId: string | null,
-  amountCents: number,
-  userId: string | undefined,
-): Promise<string | null> {
-  const description = memberType === "leader"
-    ? `${memberId} — ${cycle.label} Dues`
-    : `${cycle.label} Dues`;
+// ── Ledger reconciliation invariant ────────────────────────────────────────
+// For every dues entry, the net of its member-ledger rows must equal:
+//     waived ? 0 : -(amountCents - min(paidToDate, amountCents))
+// where paidToDate is the audit-trail sum (DUES_PAYMENT_ACTIONS). Every route
+// that changes an entry's amount / paid / waived state — or deletes it — calls
+// one of the helpers below so the invariant always holds. Member balances and
+// dashboard totals are ledger-derived, which keeps them exact by construction.
 
-  const [tx] = await db
-    .insert(transactionsTable)
-    .values({
-      type: "dues_payment",
-      scoutId: memberType === "scout" ? memberId : null,
-      leaderId: memberType === "leader" ? memberId : null,
-      bankAccountId: cycle.bankAccountId,
-      amountCents,
-      description,
-      createdBy: userId ?? null,
-    })
-    .returning();
-  return tx?.id ?? null;
+function duesNetCents(amountCents: number, paidToDate: number, isWaived: boolean): number {
+  if (isWaived) return 0;
+  return -Math.max(0, amountCents - Math.min(paidToDate, amountCents));
+}
+
+type DuesMemberFields = { memberType: "scout" | "leader"; memberId: string | null };
+
+async function getCycleInfo(cycleId: string): Promise<{ label: string; bankAccountId: string | null }> {
+  const [cycle] = await db
+    .select({ label: duesCyclesTable.label, bankAccountId: duesCyclesTable.bankAccountId })
+    .from(duesCyclesTable)
+    .where(eq(duesCyclesTable.id, cycleId))
+    .limit(1);
+  return { label: cycle?.label ?? "Dues", bankAccountId: cycle?.bankAccountId ?? null };
+}
+
+async function insertDuesTx(
+  dues: DuesMemberFields,
+  type: "dues_payment" | "dues_assessed" | "dues_waiver" | "dues_removed",
+  amountCents: number,
+  description: string,
+  bankAccountId?: string | null,
+): Promise<void> {
+  await db.insert(transactionsTable).values({
+    type,
+    scoutId: dues.memberType === "scout" ? dues.memberId : null,
+    leaderId: dues.memberType === "leader" ? dues.memberId : null,
+    bankAccountId: bankAccountId ?? null,
+    amountCents,
+    description,
+  });
+}
+
+// Marking an entry paid = acknowledging receipt of the remaining balance.
+// Record it as a payment so ledger AND audit trail both reflect the money in.
+async function reconcileMarkPaid(
+  dues: DuesMemberFields & { id: string; amountCents: number; isWaived: boolean },
+  cycleLabel: string,
+  bankAccountId: string | null,
+  userId: string | undefined,
+): Promise<void> {
+  if (dues.isWaived) return; // waived entries carry no debt to settle
+  const paid = await paidToDateCents(dues.id);
+  const remaining = Math.max(0, dues.amountCents - Math.min(paid, dues.amountCents));
+  if (remaining <= 0) return;
+  await insertDuesTx(dues, "dues_payment", remaining, `${cycleLabel} Dues`, bankAccountId);
+  await logDuesTransaction(dues.id, "payment_recorded", userId, remaining, true, dues.isWaived, "Marked paid", undefined);
+}
+
+// Unmarking a payment reverses every recorded payment on the entry (negative
+// payment_reversed audit rows net paidToDate back to zero).
+async function reconcileUnmarkPaid(
+  dues: DuesMemberFields & { id: string; isWaived: boolean },
+  cycleLabel: string,
+  userId: string | undefined,
+): Promise<void> {
+  if (dues.isWaived) return; // waived entries have no live payments to reverse
+  const paid = await paidToDateCents(dues.id);
+  if (paid <= 0) return;
+  await insertDuesTx(dues, "dues_payment", -paid, `${cycleLabel} Dues — payment reversed`);
+  await logDuesTransaction(dues.id, "payment_reversed", userId, -paid, false, dues.isWaived, "Marked unpaid", undefined);
+}
+
+// An amount change re-assesses the difference (clamped by what's already paid).
+// Callers pass both states as unwaived; waived entries are handled by the
+// caller skipping this call or by applyWaiverLedgerFlip afterwards.
+async function reconcileAmountChange(
+  before: { amountCents: number },
+  after: DuesMemberFields & { id: string; amountCents: number },
+  cycleLabel: string,
+): Promise<void> {
+  const paid = await paidToDateCents(after.id);
+  const delta = duesNetCents(after.amountCents, paid, false) - duesNetCents(before.amountCents, paid, false);
+  if (delta === 0) return;
+  await insertDuesTx(
+    after,
+    "dues_assessed",
+    delta,
+    `${cycleLabel} Dues — amount adjusted to ${(after.amountCents / 100).toFixed(2)}`,
+  );
+}
+
+// Deleting an entry (or a whole cycle's entries) must leave no ghost debt.
+async function reconcileDelete(
+  dues: DuesMemberFields & { id: string; amountCents: number; isWaived: boolean },
+  cycleLabel: string,
+): Promise<void> {
+  const paid = await paidToDateCents(dues.id);
+  const net = duesNetCents(dues.amountCents, paid, dues.isWaived);
+  if (net === 0) return;
+  await insertDuesTx(dues, "dues_removed", -net, `${cycleLabel} Dues — entry removed`);
+}
+
+// Reconcile the member ledger when a dues entry's waiver state flips.
+// Waiving reverses the unpaid remainder (positive = cancels debt); unwaiving
+// re-assesses it (negative). Caller must only invoke this on an actual flip,
+// and pass the POST-update dues row. paidToDate comes from the audit trail so
+// partially-paid entries reverse/reinstate only their remaining balance.
+async function applyWaiverLedgerFlip(
+  dues: { id: string; memberType: "scout" | "leader"; memberId: string | null; amountCents: number },
+  cycleLabel: string,
+  waived: boolean,
+): Promise<void> {
+  const paidToDate = await paidToDateCents(dues.id);
+  const remaining = Math.max(0, dues.amountCents - paidToDate);
+  if (remaining <= 0) return;
+  const memberId = dues.memberId;
+  await db.insert(transactionsTable).values({
+    type: waived ? "dues_waiver" : "dues_assessed",
+    scoutId: dues.memberType === "scout" ? memberId : null,
+    leaderId: dues.memberType === "leader" ? memberId : null,
+    amountCents: waived ? remaining : -remaining,
+    description: waived ? `${cycleLabel} Dues — waived` : `${cycleLabel} Dues (reinstated)`,
+  });
 }
 
 // ── Cycles ───────────────────────────────────────────────────────────────
@@ -293,6 +390,13 @@ router.delete("/cycles/:id", requireAuth, async (req, res) => {
     }
   }
 
+  // Reverse every entry's outstanding ledger debt BEFORE the cascade delete
+  // removes the entries and their audit trails.
+  const entries = await db.select().from(duesTable).where(eq(duesTable.cycleId, cycle.id));
+  for (const e of entries) {
+    await reconcileDelete(e, cycle.label);
+  }
+
   await db.delete(duesCyclesTable).where(eq(duesCyclesTable.id, cycle.id));
   res.json({ ok: true });
 });
@@ -439,6 +543,9 @@ router.post("/bulk-toggle", requireAuth, async (req, res) => {
   }
 
   const ids = body.data.ids.map((id) => id);
+  const beforeRows = await db.select().from(duesTable).where(inArray(duesTable.id, ids));
+  const beforeMap = new Map(beforeRows.map((b) => [b.id, b]));
+
   const updated = await db
     .update(duesTable)
     .set({
@@ -446,20 +553,31 @@ router.post("/bulk-toggle", requireAuth, async (req, res) => {
       paidAt: sql`case when ${duesTable.isPaid} = false then now() else null end`,
       updatedAt: new Date(),
     })
-    .where(sql`${duesTable.id} in (${sql.join(ids.map((id) => sql`${id}`))})`)
+    .where(inArray(duesTable.id, ids))
     .returning();
 
+  const userId = (req as Request & { user?: { id: string } }).user?.id;
   for (const d of updated) {
     await logDuesTransaction(
       d.id,
-      d.isPaid ? "bulk_unpaid" : "bulk_paid",
-      (req as Request & { user?: { id: string } }).user?.id,
+      d.isPaid ? "bulk_paid" : "bulk_unpaid",
+      userId,
       d.amountCents,
       d.isPaid,
       d.isWaived,
       undefined,
       undefined,
     );
+
+    const before = beforeMap.get(d.id);
+    if (before && before.isPaid !== d.isPaid) {
+      const { label, bankAccountId } = await getCycleInfo(d.cycleId);
+      if (d.isPaid) {
+        await reconcileMarkPaid(d, label, bankAccountId, userId);
+      } else {
+        await reconcileUnmarkPaid(d, label, userId);
+      }
+    }
   }
 
   res.json(updated);
@@ -475,6 +593,9 @@ router.post("/bulk-mark-paid", requireAuth, async (req, res) => {
   }
 
   const ids = body.data.ids.map((id) => id);
+  const beforeRows = await db.select().from(duesTable).where(inArray(duesTable.id, ids));
+  const beforeMap = new Map(beforeRows.map((b) => [b.id, b]));
+
   const updated = await db
     .update(duesTable)
     .set({
@@ -482,7 +603,7 @@ router.post("/bulk-mark-paid", requireAuth, async (req, res) => {
       paidAt: new Date(),
       updatedAt: new Date(),
     })
-    .where(sql`${duesTable.id} in (${sql.join(ids.map((id) => sql`${id}`))})`)
+    .where(inArray(duesTable.id, ids))
     .returning();
 
   const userId = (req as Request & { user?: { id: string } }).user?.id;
@@ -498,6 +619,12 @@ router.post("/bulk-mark-paid", requireAuth, async (req, res) => {
       undefined,
       undefined,
     );
+
+    // Only entries that actually flipped unpaid -> paid need ledger money in.
+    if (beforeMap.get(d.id)?.isPaid === false && d.isPaid) {
+      const { label, bankAccountId } = await getCycleInfo(d.cycleId);
+      await reconcileMarkPaid(d, label, bankAccountId, userId);
+    }
   }
 
   res.json(updated);
@@ -706,6 +833,22 @@ router.patch("/:id/waive", requireAuth, async (req, res) => {
     return;
   }
 
+  // Idempotency guard: only act on an actual waiver flip so repeated calls
+  // can't stack duplicate ledger reversals.
+  const [existing] = await db
+    .select()
+    .from(duesTable)
+    .where(eq(duesTable.id, String(req.params.id)))
+    .limit(1);
+  if (!existing) {
+    res.status(404).json({ error: "Dues entry not found" });
+    return;
+  }
+  if (existing.isWaived === body.data.waived) {
+    res.json(existing);
+    return;
+  }
+
   const [dues] = await db
     .update(duesTable)
     .set({ isWaived: body.data.waived, updatedAt: new Date() })
@@ -715,6 +858,14 @@ router.patch("/:id/waive", requireAuth, async (req, res) => {
     res.status(404).json({ error: "Dues entry not found" });
     return;
   }
+
+  // Keep the member ledger in sync with the waiver (see applyWaiverLedgerFlip).
+  const [cycle] = await db
+    .select({ label: duesCyclesTable.label })
+    .from(duesCyclesTable)
+    .where(eq(duesCyclesTable.id, dues.cycleId))
+    .limit(1);
+  await applyWaiverLedgerFlip(dues, cycle?.label ?? "Dues", dues.isWaived);
 
   await logDuesTransaction(
     dues.id,
@@ -731,6 +882,12 @@ router.patch("/:id/waive", requireAuth, async (req, res) => {
 });
 
 router.patch("/:id/toggle", requireAuth, async (req, res) => {
+  const [before] = await db
+    .select()
+    .from(duesTable)
+    .where(eq(duesTable.id, String(req.params.id)))
+    .limit(1);
+
   const [dues] = await db
     .update(duesTable)
     .set({
@@ -745,17 +902,29 @@ router.patch("/:id/toggle", requireAuth, async (req, res) => {
     return;
   }
 
-  const action = dues.isPaid ? "marked_unpaid" : "marked_paid";
+  const userId = (req as Request & { user?: { id: string } }).user?.id;
+  const action = dues.isPaid ? "marked_paid" : "marked_unpaid";
   await logDuesTransaction(
     dues.id,
     action,
-    (req as Request & { user?: { id: string } }).user?.id,
+    userId,
     dues.amountCents,
     dues.isPaid,
     dues.isWaived,
     undefined,
     undefined,
   );
+
+  // Keep the member ledger in sync with the paid flag (and fix the audit
+  // trail: a mark-paid must record the remaining balance as a payment).
+  if (before && before.isPaid !== dues.isPaid) {
+    const { label, bankAccountId } = await getCycleInfo(dues.cycleId);
+    if (dues.isPaid) {
+      await reconcileMarkPaid(dues, label, bankAccountId, userId);
+    } else {
+      await reconcileUnmarkPaid(dues, label, userId);
+    }
+  }
 
   res.json(dues);
 });
@@ -775,6 +944,14 @@ router.patch("/:id", requireAuth, async (req, res) => {
     return;
   }
 
+  // Pre-fetch so we can detect an actual waiver flip (the generic edit route
+  // may also toggle isWaived) and keep the member ledger in sync.
+  const [before] = await db
+    .select()
+    .from(duesTable)
+    .where(eq(duesTable.id, String(req.params.id)))
+    .limit(1);
+
   const [dues] = await db
     .update(duesTable)
     .set({
@@ -791,6 +968,36 @@ router.patch("/:id", requireAuth, async (req, res) => {
     res.status(404).json({ error: "Dues entry not found" });
     return;
   }
+
+  // Keep the member ledger in sync with every state this route can change,
+  // in dependency order: amount delta first (uses pre-mutation payments),
+  // then paid transitions (which re-read the audit trail), waiver last.
+  if (before) {
+    const { label, bankAccountId } = await getCycleInfo(dues.cycleId);
+
+    // Amount delta first, computed against unwaived targets; if this same
+    // request also flips the waiver, applyWaiverLedgerFlip then reverses the
+    // (already correct) remaining balance down to zero. Entries waived on BOTH
+    // sides sit at net 0 and need nothing.
+    if (before.amountCents !== dues.amountCents && !before.isWaived) {
+      await reconcileAmountChange(
+        { amountCents: before.amountCents },
+        { id: dues.id, memberType: dues.memberType, memberId: dues.memberId, amountCents: dues.amountCents },
+        label,
+      );
+    }
+
+    if (!before.isPaid && dues.isPaid) {
+      await reconcileMarkPaid(dues, label, bankAccountId, (req as Request & { user?: { id: string } }).user?.id);
+    } else if (before.isPaid && !dues.isPaid) {
+      await reconcileUnmarkPaid(dues, label, (req as Request & { user?: { id: string } }).user?.id);
+    }
+
+    if (before.isWaived !== dues.isWaived) {
+      await applyWaiverLedgerFlip(dues, label, dues.isWaived);
+    }
+  }
+
   res.json(dues);
 });
 
@@ -804,6 +1011,10 @@ router.delete("/:id", requireAuth, async (req, res) => {
     res.status(404).json({ error: "Dues entry not found" });
     return;
   }
+  // Reverse any outstanding ledger debt BEFORE deleting — the audit trail
+  // cascades away with the row, so reconciliation must happen first.
+  const { label } = await getCycleInfo(dues.cycleId);
+  await reconcileDelete(dues, label);
   await db.delete(duesTable).where(eq(duesTable.id, dues.id));
   res.json({ ok: true });
 });
